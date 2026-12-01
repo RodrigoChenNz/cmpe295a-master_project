@@ -1,0 +1,135 @@
+#!/usr/bin/env python3
+"""The ShelfIQ stack from one script, on any laptop with Docker Desktop and Python.
+
+`make` is not installed on Windows by default, and the compose command lines
+are long. This script is the same set of commands with nothing else to install:
+
+    python tools/dev.py up            # the complete software stack (API, console, workers, mock competitors)
+    python tools/dev.py up --lan      # the same, reachable from other laptops on the Wi-Fi (needs LAN_HOST in .env)
+    python tools/dev.py up --observe  # the same, plus Prometheus and Grafana
+    python tools/dev.py reset [--run] # put the demo store back to its baseline (then run the nightly agent)
+    python tools/dev.py down          # stop everything, keep data
+    python tools/dev.py fresh         # stop, delete the software database, start again from the seed
+    python tools/dev.py ps | logs [service] | psql
+    python tools/dev.py check         # readiness checks: pipeline round trip and the commerce flow
+
+Flags combine: `up --lan --observe`. Every command runs from the repo root and
+reads .env there; `up` creates .env from .env.example on first use.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+COMPOSE_DIR = ROOT / "infra" / "compose"
+BASE = ["docker", "compose", "--env-file", ".env", "-f", "infra/compose/docker-compose.yml", "-f", "infra/compose/docker-compose.software.yml"]
+OVERLAYS = {
+    "lan": "infra/compose/docker-compose.lan.yml",
+    "observe": "infra/compose/docker-compose.observability.yml",
+}
+PYTHON = sys.executable
+
+
+def compose(args, *extra, check=True):
+    cmd = list(BASE)
+    for name, path in OVERLAYS.items():
+        if getattr(args, name, False):
+            cmd += ["-f", path]
+    cmd += list(extra)
+    env = {**os.environ, "MSYS_NO_PATHCONV": "1"}
+    print("$", " ".join(cmd), flush=True)
+    return subprocess.run(cmd, cwd=ROOT, env=env, check=check)
+
+
+def ensure_env():
+    env = ROOT / ".env"
+    if not env.exists():
+        shutil.copy(ROOT / ".env.example", env)
+        print("created .env from .env.example; set ANTHROPIC_API_KEY there to use the shopper agent")
+
+
+def up(args):
+    ensure_env()
+    if args.lan:
+        from dotenv import dotenv_values
+
+        if not dotenv_values(ROOT / ".env").get("LAN_HOST"):
+            sys.exit("--lan needs LAN_HOST in .env: this laptop's address on the booth Wi-Fi (ipconfig / ifconfig).")
+    compose(args, "up", "-d", "--build", "--remove-orphans")
+    compose(args, "ps")
+    print("\nConsole: http://localhost:5173  API: http://localhost:8000  Competitors: http://localhost:8100")
+    if args.observe:
+        print("Grafana: http://localhost:3000 (admin / admin)  Prometheus: http://localhost:9090")
+    if args.lan:
+        from dotenv import dotenv_values
+
+        host = dotenv_values(ROOT / ".env")["LAN_HOST"]
+        print(f"On the booth Wi-Fi: console http://{host}:5173, store http://{host}:8000, competitors http://{host}:8100")
+
+
+def down(args):
+    compose(args, "down", "--remove-orphans")
+
+
+def fresh(args):
+    compose(args, "down", "--remove-orphans")
+    subprocess.run(["docker", "volume", "rm", "-f", "retail-pricing_postgres-software-data"], cwd=ROOT)
+    up(args)
+
+
+def ps(args):
+    compose(args, "ps")
+
+
+def logs(args):
+    compose(args, "logs", "-f", *([args.service] if args.service else []), check=False)
+
+
+def psql(args):
+    compose(args, "exec", "postgres", "psql", "-U", "retail", "-d", "retail_pricing", check=False)
+
+
+def reset(args):
+    cmd = [PYTHON, "tools/demo_reset.py"] + (["--run"] if args.run else [])
+    subprocess.run(cmd, cwd=ROOT, check=True)
+
+
+def check(args):
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join([".", "tools", "services/dashboard-api"])}
+    for script in ("tools/ready.py", "tools/commerce_ready.py"):
+        print(f"\n== {script}", flush=True)
+        subprocess.run([PYTHON, script], cwd=ROOT, env=env, check=False)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--lan", action="store_true", help="expose the stack on the Wi-Fi address in LAN_HOST")
+    parser.add_argument("--observe", action="store_true", help="also run Prometheus and Grafana")
+    sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("up").set_defaults(fn=up)
+    sub.add_parser("down").set_defaults(fn=down)
+    sub.add_parser("fresh").set_defaults(fn=fresh)
+    sub.add_parser("ps").set_defaults(fn=ps)
+    p = sub.add_parser("logs")
+    p.add_argument("service", nargs="?")
+    p.set_defaults(fn=logs)
+    sub.add_parser("psql").set_defaults(fn=psql)
+    p = sub.add_parser("reset")
+    p.add_argument("--run", action="store_true", help="start a nightly run after the reset")
+    p.set_defaults(fn=reset)
+    sub.add_parser("check").set_defaults(fn=check)
+    args = parser.parse_args()
+    try:
+        args.fn(args)
+    except subprocess.CalledProcessError as exc:
+        sys.exit(exc.returncode)
+
+
+if __name__ == "__main__":
+    main()

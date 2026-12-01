@@ -19,7 +19,7 @@ endif
 COMPOSE_ALL := $(BASE) $(DEMO_FILE)
 
 .DEFAULT_GOAL := help
-.PHONY: help up demo fresh fresh-demo down restart logs ps nuke psql tap smoke fake validate seed env lora reset-labels
+.PHONY: help up demo fresh fresh-demo down restart logs ps nuke psql tap smoke fake validate seed env lora reset-labels demo-reset software-lan software-observe shopper
 
 help: ## Show this help
 	@grep -hE '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) | awk -F':.*?## ' '{printf "  \033[36m%-10s\033[0m %s\n", $$1, $$2}'
@@ -147,6 +147,20 @@ ready: ## Verify fresh pipeline activity and a complete approved render round tr
 
 commerce-ready: ## Run test checkout, negotiation, fulfillment, supplier receipts and nightly review
 	$(PYTHON) tools/commerce_ready.py
+
+# Booth and platform targets. `python tools/dev.py` offers the same commands on a
+# machine without make.
+demo-reset: ## Put the demo store back to its baseline (RUN=1 also runs the nightly agent)
+	$(PYTHON) tools/demo_reset.py $(if $(RUN),--run,)
+
+software-lan: env ## The software stack reachable from other laptops (set LAN_HOST in .env)
+	$(SOFTWARE) -f infra/compose/docker-compose.lan.yml up -d --build --remove-orphans
+
+software-observe: env ## The software stack plus Prometheus and Grafana (http://localhost:3000)
+	$(SOFTWARE) -f infra/compose/docker-compose.observability.yml up -d --build --remove-orphans
+
+shopper: ## Talk to the store through the Claude shopper agent (needs ANTHROPIC_API_KEY in .env)
+	$(PYTHON) -m agents.shopper
 
 commerce-keys: ## Configure a private signing key for the local order notification receiver
 	$(PYTHON) tools/setup_commerce.py
