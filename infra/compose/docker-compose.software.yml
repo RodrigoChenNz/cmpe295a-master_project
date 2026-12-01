@@ -16,8 +16,21 @@ services:
       COMPETITORS_URL: http://competitors:8100
       SHELFIQ_DEMO_DATE: ${SHELFIQ_DEMO_DATE:-}
       DEMO_MODE: ${DEMO_MODE:-true}
+      REDIS_URL: redis://redis:6379/0
+      INGEST_WORKERS: ${INGEST_WORKERS:-8}
     depends_on:
       competitors: {condition: service_healthy}
+      redis: {condition: service_healthy}
+  redis:
+    image: redis:7-alpine
+    container_name: rp-redis
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lru"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
   competitors:
     build:
       context: ../..

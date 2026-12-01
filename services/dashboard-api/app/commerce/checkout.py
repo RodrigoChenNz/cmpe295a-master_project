@@ -444,6 +444,9 @@ async def complete_cart(sid: UUID, body: Complete, request: Request):
             return result
 
         result = await once(conn, request, owner, body.model_dump(), complete)
+    from .. import metrics
+
+    metrics.orders.labels(result["channel"]).inc()
     bus.emit(
         "order",
         id=result["order"]["id"],

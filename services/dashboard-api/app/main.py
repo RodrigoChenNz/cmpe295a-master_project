@@ -17,7 +17,7 @@ from pydantic import ValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from . import auth, bus, db, ingest, migrations, outbox
+from . import auth, bus, cache, db, ingest, metrics, migrations, outbox
 from .config import settings
 from .ucp.router import router as ucp_router
 from .ucp.middleware import UCPMiddleware
@@ -138,6 +138,7 @@ async def lifespan(app: FastAPI):
     await _check_schema()
     await _ensure_singletons()
     await auth.bootstrap_user()
+    await cache.connect()
 
     stop = asyncio.Event()
     tasks = [
@@ -156,6 +157,8 @@ async def lifespan(app: FastAPI):
         for t in tasks:
             t.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        await bus.ingest_pool.stop()
+        await cache.close()
         await db.disconnect()
 
 
@@ -171,6 +174,8 @@ app = FastAPI(
 )
 
 app.add_middleware(UCPMiddleware)
+app.middleware("http")(metrics.middleware)
+app.add_route("/metrics", metrics.scrape, methods=["GET"])
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origin_list,

@@ -390,6 +390,9 @@ async def verdict(did: UUID, body: Verdict, user: Manager):
     else:
         async with db.pool().acquire() as conn, conn.transaction():
             result = await apply_verdict(conn, did, body, user.username)
+    from .. import metrics
+
+    metrics.decisions.labels(str((result or {}).get("kind", "price")), body.action).inc()
     bus.emit("decision")
     bus.emit("products")
     return wire(result)

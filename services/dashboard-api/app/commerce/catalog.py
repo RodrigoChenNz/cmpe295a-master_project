@@ -1,8 +1,12 @@
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import Field
 
-from .. import db
+from .. import cache, db
 from .common import Model, VERSION, enabled, minor, rate_limit
+
+# Seconds a storefront read may be served from the cache. Price, stock and
+# listing events drop the entries early (bus.emit -> cache.invalidate).
+READ_TTL = 5
 
 router = APIRouter(tags=["development-catalog"], dependencies=[Depends(rate_limit)])
 
@@ -102,6 +106,12 @@ async def discovery(request: Request):
 
 @router.post("/api/storefront/catalog/search")
 async def search(body: Search, request: Request):
+    base = str(request.base_url).rstrip("/")
+    key = f"storefront:search:{base}:{body.query}:{body.pagination.limit}:{body.pagination.cursor or ''}"
+    return await cache.remember(key, READ_TTL, lambda: _search(body, base))
+
+
+async def _search(body: Search, base: str):
     cursor = body.pagination.cursor or ""
     async with db.pool().acquire() as conn:
         await enabled(conn)
@@ -121,7 +131,7 @@ async def search(body: Search, request: Request):
             "version": VERSION,
             "capabilities": {"dev.ucp.shopping.catalog.search": [{"version": VERSION}]},
         },
-        "products": [product(p, str(request.base_url).rstrip("/")) for p in rows],
+        "products": [product(p, base) for p in rows],
         "pagination": {
             "cursor": rows[-1]["product_id"] if more else None,
             "has_next_page": more,
@@ -131,11 +141,17 @@ async def search(body: Search, request: Request):
 
 @router.post("/api/storefront/catalog/lookup")
 async def lookup(body: Lookup, request: Request):
+    base = str(request.base_url).rstrip("/")
+    key = f"storefront:lookup:{base}:{','.join(sorted(body.ids))}"
+    return await cache.remember(key, READ_TTL, lambda: _lookup(body, base))
+
+
+async def _lookup(body: Lookup, base: str):
     async with db.pool().acquire() as conn:
         await enabled(conn)
         rows = await conn.fetch(QUERY + " AND product_id=ANY($1::text[])", body.ids)
     found = [
-        product(p, str(request.base_url).rstrip("/"))
+        product(p, base)
         for p in rows
         if p["online_price"] or p["shelf_price"]
     ]
@@ -165,6 +181,10 @@ FACTOR_NAMES = {
 
 @router.get("/api/public/products/{pid}/why")
 async def why(pid: str):
+    return await cache.remember(f"storefront:why:{pid}", READ_TTL, lambda: _why(pid))
+
+
+async def _why(pid: str):
     """The public explanation of a price: who approved it, when, and when the price
     came from the agent, the signed contribution of every pricing factor."""
     row = await db.fetchrow(
