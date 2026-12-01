@@ -1,5 +1,10 @@
 # End to end demo readiness
 
+> Status record from November 4, 2026. The booth demo (baseline reset, mock
+> competitors, shopper agent, wallet, impact view, notifications, metrics) is
+> described in [DEMO.md](DEMO.md), and the pricing policy is now rule-based
+> only (`retail/pricing.py`); the DQN/DDPG mentions below are historical.
+
 Status checked on November 4, 2026. The pricing software demo passes live acceptance. The local commerce demo now includes checkout, negotiation, fulfillment, procurement, inventory, accounting and nightly reviews; see COMMERCE.md for its acceptance flow and protocol boundary. Signed UCP commerce and HTTPS deployment are tested locally; physical acceptance and actual public hosting/external-platform acceptance remain pending. Main remains unchanged.
 
 ## What is working
