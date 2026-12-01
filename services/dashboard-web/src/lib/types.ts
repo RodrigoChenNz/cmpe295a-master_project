@@ -87,6 +87,11 @@ export interface Meta {
     unassigned_products: number;
     products: number;
     locations: number;
+    /** Commerce: decisions and bulk offers awaiting the owner, and the last 24 hours of sales. */
+    decisions_pending: number;
+    offers_pending: number;
+    orders_24h: number;
+    sales_24h: number;
   };
   broker: BrokerState;
   /** Non-null while the seed is in place. Drives the banner that says so. */
@@ -465,7 +470,15 @@ export interface StreamEvent {
     | 'locations'
     | 'categories'
     | 'guardrail'
-    | 'pairing';
+    | 'pairing'
+    | 'order'
+    | 'offer'
+    | 'decision'
+    | 'run'
+    | 'purchase_order'
+    | 'market'
+    | 'inventory'
+    | 'labels';
   ts?: string;
   [key: string]: unknown;
 }

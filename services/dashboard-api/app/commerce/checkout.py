@@ -444,7 +444,13 @@ async def complete_cart(sid: UUID, body: Complete, request: Request):
             return result
 
         result = await once(conn, request, owner, body.model_dump(), complete)
-    bus.emit("order", id=result["order"]["id"])
+    bus.emit(
+        "order",
+        id=result["order"]["id"],
+        total_minor=next(x["amount"] for x in result["totals"] if x["type"] == "total"),
+        channel=result["channel"],
+        items=sum(x["quantity"] for x in result["line_items"]),
+    )
     bus.emit("products")
     return result
 

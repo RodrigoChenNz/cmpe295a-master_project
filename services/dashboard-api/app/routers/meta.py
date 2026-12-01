@@ -42,7 +42,16 @@ async def meta(
              (SELECT count(*) FROM products
                WHERE archived_at IS NULL AND location_id IS NULL)          AS unassigned_products,
              (SELECT count(*) FROM products WHERE archived_at IS NULL)     AS products,
-             (SELECT count(*) FROM locations)                               AS locations"""
+             (SELECT count(*) FROM locations)                               AS locations,
+             (SELECT count(*) FROM commerce_decisions WHERE status = 'pending'
+               AND expires_at > now())                                      AS decisions_pending,
+             (SELECT count(*) FROM offers WHERE status = 'pending_review'
+               AND expires_at > now())                                      AS offers_pending,
+             (SELECT count(*) FROM orders
+               WHERE created_at > now() - interval '24 hours')              AS orders_24h,
+             (SELECT coalesce(sum(amount), 0) FROM ledger_entries
+               WHERE account = 'merchandise' AND type IN ('sale', 'refund')
+               AND created_at > now() - interval '24 hours')::float        AS sales_24h"""
     )
     # Every screen names the levels the store chose, and the shell prompts a
     # manager to set them up before anything else — so they travel with meta.

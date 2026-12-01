@@ -837,3 +837,39 @@
   color: var(--ink-strong);
   min-width: 0;
 }
+
+/* ── Sales ticker ─────────────────────────────────────────────────────── */
+
+.ticker {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--border-card);
+  border-radius: var(--r);
+  background: var(--surface);
+  color: var(--ink);
+  cursor: pointer;
+  font: inherit;
+  transition: background 0.3s, border-color 0.3s;
+}
+.ticker:hover {
+  background: var(--hover);
+}
+.ticker[data-pulse] {
+  background: var(--green-tint);
+  border-color: var(--green);
+}
+.tickerSign {
+  color: var(--green);
+  font-weight: 700;
+}
+.tickerValue {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.tickerLabel {
+  font-size: 11px;
+  color: var(--ink-muted, #666);
+}

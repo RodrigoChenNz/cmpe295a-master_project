@@ -11,6 +11,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { api, ApiError } from '../lib/api';
+import { usd } from '../lib/commerce';
 import { NAV_ICON } from '../lib/navIcons';
 import { clock, isManagerRole, plural, relative, ROLE_LABEL, setPageTitle } from '../lib/format';
 import { useClock, useDismiss, useStream } from '../lib/useStream';
@@ -172,9 +173,20 @@ export function AppShell({
       // The setup banner and the unlinked-products count live in meta too.
       event.type === 'locations' ||
       event.type === 'products' ||
+      event.type === 'order' ||
+      event.type === 'offer' ||
+      event.type === 'decision' ||
+      event.type === 'run' ||
+      event.type === 'purchase_order' ||
       event.type === 'hello'
     ) {
       reloadMeta();
+    }
+    if (event.type === 'order' && typeof event.total_minor === 'number') {
+      toast(`Order placed: ${usd(event.total_minor)}${event.channel === 'ucp' ? ' via an outside agent' : ''}`);
+    }
+    if (event.type === 'offer') {
+      toast('A buyer sent a bulk offer. It is waiting in the decisions inbox.');
     }
     listeners.current.forEach((fn) => fn(event));
   });
@@ -250,6 +262,7 @@ export function AppShell({
                     )}
                     <span className={s.clock}>{clock(now)}</span>
                   </span>
+                  <SalesTicker meta={meta} />
                   <AlertBell meta={meta} />
                 </div>
               </div>
@@ -515,6 +528,36 @@ function SampleBanner({ note }: { note: string }) {
 
 /* ── Alert bell ───────────────────────────────────────────────────────── */
 
+/** Merchandise sold in the last 24 hours. Pulses when the figure changes, so a
+ *  sale made from a visitor's agent is visible on the owner's screen at once. */
+function SalesTicker({ meta }: { meta: Meta | null }) {
+  const value = meta?.counts.sales_24h ?? 0;
+  const [pulse, setPulse] = useState(false);
+  const last = useRef(value);
+  const navigate = useNavigate();
+  useEffect(() => {
+    if (value === last.current) return;
+    last.current = value;
+    setPulse(true);
+    const t = setTimeout(() => setPulse(false), 1200);
+    return () => clearTimeout(t);
+  }, [value]);
+  if (!meta) return null;
+  return (
+    <button
+      type="button"
+      className={s.ticker}
+      data-pulse={pulse || undefined}
+      title="Merchandise sold in the last 24 hours"
+      onClick={() => navigate('/commerce/orders')}
+    >
+      <span className={s.tickerSign} aria-hidden="true">$</span>
+      <span className={s.tickerValue}>{usd(Math.round(value * 100)).slice(1)}</span>
+      <span className={s.tickerLabel}>24h sales</span>
+    </button>
+  );
+}
+
 function AlertBell({ meta }: { meta: Meta | null }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLSpanElement>(null);
@@ -523,6 +566,30 @@ function AlertBell({ meta }: { meta: Meta | null }) {
 
   const counts = meta?.counts;
   const alerts = [
+    counts?.decisions_pending
+      ? {
+          tone: 'wait' as const,
+          title: `${counts.decisions_pending} ${plural(counts.decisions_pending, 'decision')} waiting in the inbox`,
+          detail: 'Reorders, listings and bulk deals the agent wants you to approve, amend or reject.',
+          to: '/commerce/decisions',
+        }
+      : null,
+    counts?.offers_pending
+      ? {
+          tone: 'wait' as const,
+          title: `${counts.offers_pending} bulk ${plural(counts.offers_pending, 'offer')} awaiting your reply`,
+          detail: 'A buyer is holding a cart open until you accept, counter or decline.',
+          to: '/commerce/offers',
+        }
+      : null,
+    counts?.orders_24h
+      ? {
+          tone: 'ok' as const,
+          title: `${counts.orders_24h} ${plural(counts.orders_24h, 'order')} in the last 24 hours`,
+          detail: `${usd(Math.round((counts.sales_24h ?? 0) * 100))} of merchandise sold, net of refunds.`,
+          to: '/commerce/orders',
+        }
+      : null,
     counts?.pending
       ? {
           tone: 'wait' as const,
@@ -557,7 +624,11 @@ function AlertBell({ meta }: { meta: Meta | null }) {
       : null,
   ].filter((a): a is NonNullable<typeof a> => a !== null);
 
-  const urgent = (counts?.labels_failed ?? 0) + (counts?.out_of_stock ?? 0);
+  const urgent =
+    (counts?.labels_failed ?? 0) +
+    (counts?.out_of_stock ?? 0) +
+    (counts?.decisions_pending ?? 0) +
+    (counts?.offers_pending ?? 0);
 
   return (
     <span className={s.bellWrap} ref={ref}>
