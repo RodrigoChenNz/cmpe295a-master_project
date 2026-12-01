@@ -1,0 +1,25 @@
+# Booth mode: expose the console, the API and the mock competitors on the
+# laptop's Wi-Fi address so visitors' laptops can reach the store. Set LAN_HOST
+# in .env to this machine's address on the booth network (ipconfig / ifconfig),
+# then add this file last:
+#   docker compose --env-file .env -f infra/compose/docker-compose.yml \
+#     -f infra/compose/docker-compose.software.yml \
+#     -f infra/compose/docker-compose.lan.yml up -d
+# The browser resolves VITE_API_URL, so it must be the LAN address, not localhost.
+services:
+  dashboard-api:
+    ports:
+      - !override "0.0.0.0:${API_PORT:-8000}:8000"
+    environment:
+      CORS_ORIGINS: http://localhost:5173,http://${LAN_HOST:?Set LAN_HOST in .env to this laptop's Wi-Fi address}:5173
+  dashboard-web:
+    ports:
+      - !override "0.0.0.0:5173:5173"
+    environment:
+      VITE_API_URL: http://${LAN_HOST}:${API_PORT:-8000}
+      VITE_WS_URL: ws://${LAN_HOST}:${API_PORT:-8000}/ws/stream
+  competitors:
+    ports:
+      - !override "0.0.0.0:8100:8100"
+    environment:
+      COMPETITORS_PUBLIC_URL: http://${LAN_HOST}:8100
