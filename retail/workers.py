@@ -58,6 +58,18 @@ async def competitor_prices(http):
     }
 
 
+# Typical units sold per day by category: groceries turn over fast, a TV does not.
+BASE_DEMAND = {
+    "Dairy": 16,
+    "Bakery": 14,
+    "Produce": 20,
+    "Pantry": 8,
+    "Seafood": 5,
+    "Electronics": 2,
+    "Clothing": 4,
+}
+
+
 async def simulator(client, pool):
     seed = int(os.getenv("SIM_SEED", "42"))
     rng = np.random.default_rng(seed)
@@ -73,16 +85,17 @@ async def simulator(client, pool):
             if cost <= 0:
                 continue
             sku = row["product_id"]
+            base = BASE_DEMAND.get(row["category"], 10)
             history = histories.setdefault(
-                sku, list(np.maximum(0, rng.normal(18, 3, 28)).round(0))
+                sku, list(np.maximum(0, rng.normal(base, 0.2 * base, 28)).round(0))
             )
             season, _ = season_factor(row["category"])
             sold = max(
                 0,
                 int(
                     round(
-                        18 * season * (1 + 0.2 * np.sin(tick * 2 * np.pi / 7))
-                        + rng.normal(0, 2)
+                        base * season * (1 + 0.2 * np.sin(tick * 2 * np.pi / 7))
+                        + rng.normal(0, 0.15 * base)
                     )
                 ),
             )
