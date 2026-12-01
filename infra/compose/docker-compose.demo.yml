@@ -31,7 +31,7 @@ services:
   # aiomqtt and asyncpg.
   fake-publisher:
     build:
-      context: ..
+      context: ../..
       dockerfile: services/dashboard-api/Dockerfile
     container_name: rp-fake-publisher
     working_dir: /srv

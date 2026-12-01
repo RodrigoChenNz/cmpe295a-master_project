@@ -1,9 +1,10 @@
-# Optional real forecasting/pricing workers. No fake observations or display emulator.
-# Requires a trained checkpoint under artifacts/ and broker identities from setup_tls.py.
+# Optional forecasting and pricing workers for the public deployment. No fake
+# observations and no display emulator. Requires broker identities from
+# tools/setup_tls.py. The pricing worker is the deterministic rule policy.
 services:
   forecaster:
     build: &worker-build
-      context: ..
+      context: ../..
       dockerfile: services/Dockerfile.worker
     user: "${RUN_UID}:${RUN_GID}"
     command: [forecaster]
@@ -16,7 +17,7 @@ services:
       MQTT_CERT_FILE: /srv/certs/forecaster.pem
       MQTT_KEY_FILE: /srv/certs/forecaster.key
       FORECAST_METHOD: seasonal
-    volumes: [../secrets/certs:/srv/certs:ro]
+    volumes: [../../secrets/certs:/srv/certs:ro]
     depends_on:
       api: {condition: service_healthy}
     restart: unless-stopped
@@ -28,11 +29,8 @@ services:
       <<: *worker-env
       MQTT_CERT_FILE: /srv/certs/pricing.pem
       MQTT_KEY_FILE: /srv/certs/pricing.key
-      PRICING_POLICY: ${PRICING_POLICY:-dqn}
-      PRICING_MODEL: ${PRICING_MODEL:?Select a trained checkpoint under /srv/artifacts/}
     volumes:
       - ../../secrets/certs:/srv/certs:ro
-      - ../../artifacts:/srv/artifacts:ro
     depends_on:
       api: {condition: service_healthy}
     restart: unless-stopped

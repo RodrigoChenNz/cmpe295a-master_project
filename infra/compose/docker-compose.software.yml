@@ -15,7 +15,7 @@ services:
       SHELFIQ_BOOTSTRAP_PASSWORD: ${SHELFIQ_BOOTSTRAP_PASSWORD:?Set the local software account password in .env}
   simulator:
     build: &worker-build
-      context: ..
+      context: ../..
       dockerfile: services/Dockerfile.worker
     command: ["simulator"]
     environment: &worker-env
@@ -40,10 +40,6 @@ services:
     command: ["pricing"]
     environment:
       <<: *worker-env
-      PRICING_POLICY: ${PRICING_POLICY:-rule}
-      PRICING_MODEL: ${PRICING_MODEL:-}
-    volumes:
-      - ../../artifacts:/srv/artifacts:ro
     depends_on:
       dashboard-api: {condition: service_healthy}
     restart: unless-stopped

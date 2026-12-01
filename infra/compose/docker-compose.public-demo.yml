@@ -20,7 +20,7 @@ services:
     restart: 'no'
   platform:
     build:
-      context: ..
+      context: ../..
       dockerfile: services/dashboard-api/Dockerfile
     user: '${RUN_UID}:${RUN_GID}'
     command: [uvicorn, demo_platform:app, --host, 0.0.0.0, --port, '8001']

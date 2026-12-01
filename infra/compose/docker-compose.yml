@@ -60,7 +60,7 @@ services:
 
   dashboard-api:
     build:
-      context: ..
+      context: ../..
       dockerfile: services/dashboard-api/Dockerfile
     container_name: rp-api
     environment:
