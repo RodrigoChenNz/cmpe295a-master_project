@@ -1,0 +1,196 @@
+"""Two mock competitor stores, for the demo and for the nightly market research.
+
+They sell the same catalogue as the store under test at their own markups, with
+a deterministic daily jitter, so a given SKU on a given day always has the same
+competitor price. Nothing here is a real retailer; the storefront says so.
+
+    GET  /                               the stores and their base URLs
+    GET  /prices?skus=SKU-001,SKU-002     every store's price for those SKUs
+    GET  /{store}/.well-known/ucp         a minimal, clearly labelled mock profile
+    POST /{store}/catalog/search          {"query": "milk"} -> products, UCP shape
+    GET  /{store}/catalog/{sku}           one product
+"""
+
+import hashlib
+import os
+from contextlib import asynccontextmanager
+
+import asyncpg
+from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel
+
+from retail.calendar import season_factor, today
+
+STORES = {
+    "megamart": {
+        "name": "MegaMart",
+        "tagline": "Everyday low prices (mock competitor)",
+        "markup": {"*": 0.32, "Electronics": 0.20, "Clothing": 0.48, "Produce": 0.40},
+    },
+    "quickshop": {
+        "name": "QuickShop",
+        "tagline": "Open late, around the corner (mock competitor)",
+        "markup": {"*": 0.58, "Produce": 0.75, "Dairy": 0.55, "Electronics": 0.30},
+    },
+}
+VERSION = "2026-08-25"
+pool = None
+
+
+@asynccontextmanager
+async def lifespan(app):
+    global pool
+    pool = await asyncpg.create_pool(
+        os.environ.get(
+            "DATABASE_URL", "postgresql://retail:retail_dev_only@localhost:5432/retail_pricing"
+        ),
+        min_size=1,
+        max_size=3,
+    )
+    try:
+        yield
+    finally:
+        await pool.close()
+
+
+app = FastAPI(title="ShelfIQ mock competitors", lifespan=lifespan)
+
+
+def base_url():
+    return os.environ.get("COMPETITORS_PUBLIC_URL", "http://localhost:8100").rstrip("/")
+
+
+def jitter(seed):
+    """Deterministic value in [-1, 1) from a string."""
+    digest = hashlib.sha256(seed.encode()).digest()
+    return int.from_bytes(digest[:4], "big") / 2**31 - 1
+
+
+def ends_in_nine(cents):
+    lower = cents if cents % 10 == 9 else (cents // 10) * 10 - 1
+    return lower if cents - lower <= 5 else lower + 10
+
+
+def quote(store, row, day=None):
+    day = day or today()
+    cfg = STORES[store]
+    markup = cfg["markup"].get(row["category"], cfg["markup"]["*"])
+    factor, _ = season_factor(row["category"], day)
+    seasonal = 1 + (factor - 1) * 0.3  # competitors lean into the season too
+    noise = 1 + 0.04 * jitter(f"{day}:{store}:{row['product_id']}")
+    cents = round(float(row["unit_cost"]) * 100 * (1 + markup) * seasonal * noise)
+    return {"price_minor": max(1, ends_in_nine(cents)), "available": in_stock(store, row["product_id"], day)}
+
+
+def in_stock(store, sku, day):
+    """Roughly one item in thirteen is out of stock at a store on a given day, but
+    never at every store at once, so the buyer always has somewhere to compare."""
+    short = {s: jitter(f"stock:{day}:{s}:{sku}") < -0.85 for s in STORES}
+    return not short[store] or all(short.values())
+
+
+def product(store, row, day=None):
+    q = quote(store, row, day)
+    price = {"amount": q["price_minor"], "currency": "USD"}
+    return {
+        "id": row["product_id"],
+        "title": row["name"],
+        "description": {"plain": f"{row['name']} at {STORES[store]['name']}."},
+        "url": f"{base_url()}/{store}/catalog/{row['product_id']}",
+        "categories": [{"value": row["category"], "taxonomy": "merchant"}] if row["category"] else [],
+        "price_range": {"min": price, "max": price},
+        "variants": [
+            {
+                "id": row["product_id"],
+                "title": row["name"],
+                "price": price,
+                "availability": {"available": q["available"]},
+            }
+        ],
+        "store": STORES[store]["name"],
+        "mock": True,
+    }
+
+
+QUERY = "SELECT product_id,name,category,unit_cost FROM products WHERE archived_at IS NULL"
+
+
+@app.get("/health")
+async def health():
+    return {"status": "ok", "mock": True, "day": today().isoformat()}
+
+
+@app.get("/")
+async def stores():
+    return {
+        "mock": True,
+        "day": today().isoformat(),
+        "stores": [
+            {"id": key, "name": cfg["name"], "tagline": cfg["tagline"], "url": f"{base_url()}/{key}"}
+            for key, cfg in STORES.items()
+        ],
+    }
+
+
+@app.get("/prices")
+async def prices(skus: str = ""):
+    wanted = [s.strip() for s in skus.split(",") if s.strip()]
+    sql = QUERY + (" AND product_id=ANY($1::text[])" if wanted else "")
+    rows = await pool.fetch(sql, wanted) if wanted else await pool.fetch(sql)
+    day = today()
+    return {
+        "day": day.isoformat(),
+        "prices": {
+            row["product_id"]: [
+                {
+                    "store": key,
+                    "name": cfg["name"],
+                    "url": f"{base_url()}/{key}/catalog/{row['product_id']}",
+                    **quote(key, row, day),
+                }
+                for key, cfg in STORES.items()
+            ]
+            for row in rows
+        },
+    }
+
+
+def store_or_404(store):
+    if store not in STORES:
+        raise HTTPException(404, "Unknown store.")
+    return STORES[store]
+
+
+@app.get("/{store}/.well-known/ucp")
+async def profile(store: str):
+    cfg = store_or_404(store)
+    return {
+        "ucp": {
+            "version": VERSION,
+            "services": {"dev.ucp.shopping": [{"version": VERSION, "transport": "rest", "endpoint": f"{base_url()}/{store}"}]},
+            "capabilities": {"dev.ucp.shopping.catalog.search": [{"version": VERSION}], "dev.ucp.shopping.catalog.lookup": [{"version": VERSION}]},
+            "payment_handlers": {},
+        },
+        "mock_competitor": {"name": cfg["name"], "tagline": cfg["tagline"], "checkout": "not offered; this store exists for price comparison in the ShelfIQ demo"},
+    }
+
+
+class Search(BaseModel):
+    query: str = ""
+    pagination: dict = {}
+
+
+@app.post("/{store}/catalog/search")
+async def search(store: str, body: Search):
+    store_or_404(store)
+    rows = await pool.fetch(QUERY + " AND (name ILIKE $1 OR product_id ILIKE $1 OR category ILIKE $1) ORDER BY product_id LIMIT 50", f"%{body.query}%")
+    return {"ucp": {"version": VERSION}, "store": STORES[store]["name"], "mock": True, "products": [product(store, r) for r in rows]}
+
+
+@app.get("/{store}/catalog/{sku}")
+async def lookup(store: str, sku: str):
+    store_or_404(store)
+    row = await pool.fetchrow(QUERY + " AND product_id=$1", sku)
+    if not row:
+        raise HTTPException(404, "Product not found.")
+    return product(store, row)

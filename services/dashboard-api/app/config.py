@@ -61,6 +61,14 @@ class Settings(BaseSettings):
 
     cors_origins: str = "http://localhost:5173"
 
+    # Mock competitor stores (services/competitors). Empty disables the lookups;
+    # the simulator and the nightly market step then fall back to synthetic prices.
+    competitors_url: str = ""
+    # Demo helpers: a frozen calendar date (also read by the workers) and the
+    # reset endpoint. Both stay off unless set explicitly.
+    shelfiq_demo_date: str = ""
+    demo_mode: bool = False
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]

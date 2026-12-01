@@ -10,12 +10,15 @@ import logging
 import statistics
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
-from uuid import UUID, uuid4
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException, Query
 
+from retail.calendar import season_factor
+
 from .. import bus, db
+from ..config import settings
 from .common import audit, wire
 from .decisions import Actor, Explanation, Submission, submit
 from .operations import Reader, listing
@@ -142,9 +145,52 @@ async def market_research(rid):
                 Decimal(str(payload["competitor_price"])),
                 row["ts"],
             )
+    imported, stores = await competitor_market()
     return (
-        f"Imported {len(rows)} recent competitor observations with explicit source provenance."
+        f"Imported {len(rows)} simulator observations and {imported} prices from "
+        f"{stores} mock competitor stores, each with its source and URL."
     )
+
+
+async def competitor_market():
+    """Pull today's prices from the mock competitor stores (services/competitors).
+
+    One observation per store and SKU per day: the id is derived from the date,
+    the store and the SKU, so a retried run never duplicates a row.
+    """
+    url = settings.competitors_url.rstrip("/")
+    if not url:
+        return 0, 0
+    import httpx
+
+    async with httpx.AsyncClient(timeout=10) as http:
+        response = await http.get(url + "/prices")
+        response.raise_for_status()
+        data = response.json()
+    imported, stores = 0, set()
+    async with db.pool().acquire() as conn, conn.transaction():
+        known = {
+            r["product_id"]
+            for r in await conn.fetch("SELECT product_id FROM products WHERE archived_at IS NULL")
+        }
+        for sku, offers in data["prices"].items():
+            if sku not in known:
+                continue
+            for offer in offers:
+                if not offer["available"]:
+                    continue
+                stores.add(offer["store"])
+                await conn.execute(
+                    """INSERT INTO market_observations(observation_id,product_id,source,competitor,price,url,observed_at)
+                    VALUES($1,$2,'web',$3,$4,$5,now()) ON CONFLICT DO NOTHING""",
+                    uuid5(NAMESPACE_URL, f"{data['day']}:{offer['store']}:{sku}"),
+                    sku,
+                    offer["name"],
+                    Decimal(offer["price_minor"]) / 100,
+                    offer["url"],
+                )
+                imported += 1
+    return imported, len(stores)
 
 
 async def forecast_sync(rid):
@@ -190,6 +236,11 @@ async def pricing(rid):
                 )
                 / max(1, len(feedback)),
             )
+            competitor = await conn.fetchval(
+                """SELECT min(price) FROM (SELECT DISTINCT ON (competitor) price FROM market_observations
+                WHERE product_id=$1 AND observed_at>now()-interval '2 days' ORDER BY competitor,observed_at DESC) m""",
+                p["product_id"],
+            )
             state = {
                 **p["state"],
                 "current_price": float(p["current_price"]),
@@ -198,6 +249,9 @@ async def pricing(rid):
                 "day_of_week": datetime.now(timezone.utc).weekday(),
                 "time_of_day_bucket": datetime.now(timezone.utc).hour // 6,
             }
+            if competitor is not None:
+                state["competitor_price"] = float(competitor)
+            season, events = season_factor(p["category"])
             await conn.execute(
                 """INSERT INTO agent_price_jobs(job_id,run_id,product_id,decision_id,payload)
                 VALUES($1,$2,$3,$4,$5) ON CONFLICT(run_id,product_id) DO NOTHING""",
@@ -210,6 +264,10 @@ async def pricing(rid):
                     "minimum": float(p["min_price"] or p["unit_cost"] * Decimal("1.05")),
                     "maximum": float(p["max_price"] or p["unit_cost"] * Decimal("1.9")),
                     "feedback_penalty": penalty,
+                    "dead_stock_risk": float(p["dead_stock_risk"]),
+                    "season": season,
+                    "season_events": events,
+                    "category": p["category"],
                 },
             )
         count = await conn.fetchval(

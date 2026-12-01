@@ -13,6 +13,25 @@ services:
       SHELFIQ_BOOTSTRAP_EMAIL: ${SHELFIQ_BOOTSTRAP_EMAIL:-admin@admin.com}
       SHELFIQ_BOOTSTRAP_NAME: ${SHELFIQ_BOOTSTRAP_NAME:-Admin}
       SHELFIQ_BOOTSTRAP_PASSWORD: ${SHELFIQ_BOOTSTRAP_PASSWORD:?Set the local software account password in .env}
+      COMPETITORS_URL: http://competitors:8100
+      SHELFIQ_DEMO_DATE: ${SHELFIQ_DEMO_DATE:-}
+      DEMO_MODE: ${DEMO_MODE:-true}
+    depends_on:
+      competitors: {condition: service_healthy}
+  competitors:
+    build:
+      context: ../..
+      dockerfile: services/competitors/Dockerfile
+    container_name: rp-competitors
+    environment:
+      DATABASE_URL: postgresql://retail:retail_dev_only@postgres:5432/retail_pricing
+      COMPETITORS_PUBLIC_URL: http://localhost:8100
+      SHELFIQ_DEMO_DATE: ${SHELFIQ_DEMO_DATE:-}
+    ports:
+      - "127.0.0.1:8100:8100"
+    depends_on:
+      postgres: {condition: service_healthy}
+    restart: unless-stopped
   simulator:
     build: &worker-build
       context: ../..
@@ -23,6 +42,8 @@ services:
       MQTT_PORT: 1883
       DATABASE_URL: postgresql://retail:retail_dev_only@postgres:5432/retail_pricing
       SIM_INTERVAL: ${SIM_INTERVAL:-15}
+      COMPETITORS_URL: http://competitors:8100
+      SHELFIQ_DEMO_DATE: ${SHELFIQ_DEMO_DATE:-}
     depends_on:
       dashboard-api: {condition: service_healthy}
     restart: unless-stopped

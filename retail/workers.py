@@ -11,8 +11,10 @@ from uuid import uuid4
 
 import aiomqtt
 import asyncpg
+import httpx
 import numpy as np
 
+from .calendar import season_factor
 from .contracts import dumps, loads, validate
 from .mqtt import options
 from .device import DisplayStore
@@ -37,14 +39,35 @@ async def publish(client, family, p, *, retain=False, qos=1, key=None):
     await client.publish(f"retail/{family}/{key}", dumps(p), qos=qos, retain=retain)
 
 
+async def competitor_prices(http):
+    """Lowest available competitor price per SKU from the mock stores, if configured."""
+    url = os.getenv("COMPETITORS_URL", "").rstrip("/")
+    if not url or http is None:
+        return {}
+    try:
+        response = await http.get(url + "/prices", timeout=5)
+        response.raise_for_status()
+        quotes = response.json()["prices"]
+    except Exception as exc:  # noqa: BLE001 - the simulator must keep running
+        log.warning("competitor prices unavailable (%s); using synthetic offsets", exc)
+        return {}
+    return {
+        sku: min(q["price_minor"] for q in offers if q["available"]) / 100
+        for sku, offers in quotes.items()
+        if any(q["available"] for q in offers)
+    }
+
+
 async def simulator(client, pool):
     seed = int(os.getenv("SIM_SEED", "42"))
     rng = np.random.default_rng(seed)
     histories = {}
     tick = 0
+    http = httpx.AsyncClient()
     while True:
-        rows = await pool.fetch("""SELECT p.product_id,p.unit_cost,p.stock_on_hand,ph.price,(SELECT (commerce_enabled OR inventory_ledger_enabled) FROM store_settings WHERE id) AS commerce_enabled
+        rows = await pool.fetch("""SELECT p.product_id,p.category,p.unit_cost,p.stock_on_hand,ph.price,(SELECT (commerce_enabled OR inventory_ledger_enabled) FROM store_settings WHERE id) AS commerce_enabled
             FROM products p JOIN LATERAL(SELECT price FROM price_history WHERE product_id=p.product_id ORDER BY id DESC LIMIT 1) ph ON TRUE ORDER BY p.product_id""")
+        market = await competitor_prices(http)
         for row in rows:
             cost = float(row["unit_cost"])
             if cost <= 0:
@@ -53,11 +76,13 @@ async def simulator(client, pool):
             history = histories.setdefault(
                 sku, list(np.maximum(0, rng.normal(18, 3, 28)).round(0))
             )
+            season, _ = season_factor(row["category"])
             sold = max(
                 0,
                 int(
                     round(
-                        18 * (1 + 0.2 * np.sin(tick * 2 * np.pi / 7)) + rng.normal(0, 2)
+                        18 * season * (1 + 0.2 * np.sin(tick * 2 * np.pi / 7))
+                        + rng.normal(0, 2)
                     )
                 ),
             )
@@ -79,9 +104,8 @@ async def simulator(client, pool):
                 ts=now().isoformat(),
                 unit_cost=cost,
                 current_price=float(row["price"]),
-                competitor_price=round(
-                    float(row["price"]) * (1 + rng.uniform(-0.03, 0.03)), 2
-                ),
+                competitor_price=market.get(sku)
+                or round(float(row["price"]) * (1 + rng.uniform(-0.03, 0.03)), 2),
                 units_on_hand=stock,
                 day_of_week=tick % 7,
                 time_of_day_bucket=tick % 4,
