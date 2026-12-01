@@ -30,6 +30,7 @@ from .commerce import (
     offers,
     operations,
     supplier,
+    wallet,
     webhooks,
 )
 from .routers import (
@@ -186,6 +187,7 @@ for r in (
     commerce_agent.router,
     catalog.router,
     checkout.router,
+    wallet.router,
     commerce_decisions.router,
     offers.router,
     offers.public,

@@ -27,7 +27,14 @@ export interface Checkout {
   order?: { id: string };
   expires_at: string;
 }
+export interface Wallet {
+  balance_minor: number;
+  currency: string;
+  demo: boolean;
+  entries: { kind: string; amount_minor: number; memo: string; created_at: string }[];
+}
 export interface Order {
+  payment?: { status: string; method: string; amount: number; wallet_balance_minor?: number };
   adjustments?: { id: string; description: string; totals: {type: string; amount: number}[] }[];
   id: string;
   status: string;

@@ -13,6 +13,7 @@ import {
   type Checkout,
   type Offer,
   type Order,
+  type Wallet,
 } from "../lib/commerce";
 import s from "./Commerce.module.css";
 
@@ -57,7 +58,11 @@ function BuyerOrder() {
         <>
           <p className={s.small}>Order {order.id}</p>
           <h3>{order.status.replaceAll("_", " ")}</h3>
-          <p>Test payment received. No money was charged.</p>
+          <p>
+            {order.payment?.method === "wallet"
+              ? `Paid ${usd(order.payment.amount)} from your demo wallet. No money was charged.`
+              : "Test payment received. No money was charged."}
+          </p>
           {order.line_items.map((line) => (
             <p key={line.id}>
               {line.item.title} · {line.quantity} units ·{" "}
@@ -120,7 +125,15 @@ function Browse() {
   const [discount, setDiscount] = useState(5);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [payment, setPayment] = useState("test_approved");
+  const [payment, setPayment] = useState("wallet");
+  const [wallet, setWallet] = useState<Wallet | null>(null);
+  const loadWallet = useCallback(
+    () => shop<Wallet>("/api/storefront/wallet").then(setWallet).catch(() => setWallet(null)),
+    [],
+  );
+  useEffect(() => {
+    void loadWallet();
+  }, [loadWallet]);
   const load = useCallback(
     () =>
       shop<{ products: CatalogProduct[] }>("/api/storefront/catalog/search", {
@@ -335,6 +348,26 @@ function Browse() {
                   <div className={s.note}>
                     Demonstration payments only. No card details and no real
                     charge.
+                    {wallet && (
+                      <>
+                        {" "}Your demo wallet holds <strong>{usd(wallet.balance_minor)}</strong>.{" "}
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() =>
+                            void act(async () => {
+                              setWallet(
+                                await shop<Wallet>("/api/storefront/wallet/topup", {
+                                  amount_minor: 10000,
+                                }),
+                              );
+                            })
+                          }
+                        >
+                          Add $100
+                        </button>
+                      </>
+                    )}
                   </div>
                   {offer && (
                     <div>
@@ -435,11 +468,14 @@ function Browse() {
                   )}
                   <div className={s.form}>
                     <label>
-                      Test payment result
+                      Payment
                       <select
                         value={payment}
                         onChange={(e) => setPayment(e.target.value)}
                       >
+                        <option value="wallet">
+                          Pay from demo wallet
+                        </option>
                         <option value="test_approved">
                           Approve test payment
                         </option>
@@ -468,10 +504,11 @@ function Browse() {
                             ),
                           );
                           setProducts(await load());
+                          void loadWallet();
                         })
                       }
                     >
-                      {busy ? "Processing…" : "Place test order"}
+                      {busy ? "Processing…" : "Place order"}
                     </button>
                     <button
                       disabled={busy}
