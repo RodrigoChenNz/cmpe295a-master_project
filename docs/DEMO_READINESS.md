@@ -25,7 +25,7 @@ For a fresh checkout, follow SOFTWARE.md. The clean-clone default is the explici
 
 ## What still prevents a complete physical demo
 
-PR #5 at `463eb05` adds e-ink and gateway code plus benchmark results. Its integration code is unchanged from the reviewed `f9d12f2` version. The new `eink.json` contains 20 trials: 11 reported confirmations and 9 missed confirmations. Reported successful confirmation times span roughly 2.8 to 85.2 seconds. These are the team's recorded bench observations, not a validation performed on this Mac, and the existing price-hash correlation cannot distinguish every new decision.
+PR #5 at `463eb05` adds e-ink and gateway code plus benchmark results. Its integration code is unchanged from the reviewed `f9d12f2` version. The new `docs/evidence/eink-bench-2026-11-01.json` contains 20 trials: 11 reported confirmations and 9 missed confirmations. Reported successful confirmation times span roughly 2.8 to 85.2 seconds. These are the team's recorded bench observations, not a validation performed on this Mac, and the existing price-hash correlation cannot distinguish every new decision.
 
 Before integrating that PR, fix the additive database upgrade, publication/acknowledgement identity and concurrent adoption issues described in PR_REVIEW_2026-10-30.md. Then verify the firmware and gateway against the approved contract, provision the intended device, and run power-loss, disconnect/reconnect, duplicate/stale message and repeated-price tests. No ESP32 USB serial device was visible during this status check. A physical test needs the board/gateway connected here or a teammate to execute and return the evidence.
 

@@ -57,3 +57,8 @@ secrets/
 edge/**/config.py
 edge/**/include/config.h
 edge/**/.pio/
+
+# ---- Local logs and personal report drafts ----
+*.log
+docs/report-templates/Bhaskar*
+docs/report-templates/Project-Contribution-template.docx
