@@ -1,0 +1,139 @@
+"""Basic checks on the demo platform pieces that do not need a database:
+the retail calendar, the mock competitors, the keyed ingest pool, the read
+cache and the shopper agent's view of a checkout."""
+
+import asyncio
+import importlib.util
+import sys
+from datetime import date
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+for extra in (ROOT, ROOT / "services" / "dashboard-api"):
+    if str(extra) not in sys.path:
+        sys.path.insert(0, str(extra))
+
+from retail.calendar import active, season_factor  # noqa: E402
+
+
+def competitors_module():
+    # The competitors service is a single file named app.py, and `app` is also the
+    # API package, so load it by path.
+    spec = importlib.util.spec_from_file_location("competitors_app", ROOT / "services" / "competitors" / "app.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_calendar_black_friday_lifts_electronics_not_dairy():
+    day = date(2026, 11, 28)
+    factor, names = season_factor("Electronics", day)
+    assert factor > 1.2 and any("Black Friday" in n for n in names)
+    assert season_factor("Dairy", day)[0] == pytest.approx(1.0)
+    assert not active("Dairy", date(2026, 3, 3))
+
+
+def test_calendar_factor_is_bounded():
+    for category in ("Dairy", "Electronics", "Clothing", "Produce", "Unknown"):
+        for month in range(1, 13):
+            factor, _ = season_factor(category, date(2026, month, 15))
+            assert 0.7 <= factor <= 1.6
+
+
+def test_competitor_quotes_are_deterministic_and_someone_always_stocks_it():
+    competitors = competitors_module()
+
+    row = {"product_id": "SKU-015", "name": "TV", "category": "Electronics", "unit_cost": 338}
+    day = date(2026, 12, 1)
+    first = competitors.quote("megamart", row, day)
+    assert first == competitors.quote("megamart", row, day)
+    assert first["price_minor"] % 10 == 9
+    assert first["price_minor"] > 338 * 100
+    for sku in (f"SKU-{i:03d}" for i in range(1, 400)):
+        assert any(competitors.in_stock(store, sku, day) for store in competitors.STORES)
+
+
+def test_keyed_pool_keeps_one_products_order_and_runs_products_in_parallel():
+    from app.pool import KeyedPool
+
+    seen = []
+    running = set()
+    peak = 0
+
+    async def handler(topic, raw):
+        nonlocal peak
+        running.add(topic)
+        peak = max(peak, len(running))
+        await asyncio.sleep(0.01)
+        seen.append((topic, raw))
+        running.discard(topic)
+
+    async def run():
+        pool = KeyedPool(handler, workers=4)
+        pool.start()
+        for i in range(5):
+            await pool.submit("retail/state/SKU-001", str(i).encode())
+        for sku in ("SKU-002", "SKU-003", "SKU-004"):
+            await pool.submit(f"retail/state/{sku}", b"x")
+        for _ in range(200):
+            if not pool.depth and len(seen) == 8:
+                break
+            await asyncio.sleep(0.01)
+        await pool.stop()
+        return pool
+
+    pool = asyncio.run(run())
+    same = [raw for topic, raw in seen if topic.endswith("SKU-001")]
+    assert same == [b"0", b"1", b"2", b"3", b"4"]
+    assert pool.handled == 8 and pool.failed == 0
+    assert peak > 1
+
+
+def test_read_cache_remembers_and_invalidates():
+    from app import cache
+
+    calls = 0
+
+    async def producer():
+        nonlocal calls
+        calls += 1
+        return {"n": calls}
+
+    async def run():
+        cache._local.clear()
+        a = await cache.remember("storefront:test", 5, producer)
+        b = await cache.remember("storefront:test", 5, producer)
+        cache.invalidate("storefront:")
+        c = await cache.remember("storefront:test", 5, producer)
+        return a, b, c
+
+    a, b, c = asyncio.run(run())
+    assert a == b == {"n": 1}
+    assert c == {"n": 2}
+
+
+def test_shopper_summarises_a_checkout_and_an_offer():
+    from agents.shopper.store import Store
+
+    session = {
+        "id": "c1",
+        "status": "ready_for_complete",
+        "line_items": [{"id": "SKU-001", "item": {"id": "SKU-001", "title": "Milk", "price": 329}, "quantity": 2}],
+        "totals": [{"type": "subtotal", "amount": 658}, {"type": "total", "amount": 658}],
+        "messages": [],
+    }
+    out = Store._summary(session)
+    assert out["lines"][0]["unit_price"] == "$3.29" and out["totals"]["total"] == "$6.58"
+    offer = {
+        "offer_id": "o1",
+        "status": "countered",
+        "payload": {
+            "line_items": [{"id": "SKU-001", "quantity": 12, "unit_price": {"amount": 300, "currency": "USD"}}],
+            "counter": {"line_items": [{"id": "SKU-001", "quantity": 12, "unit_price": {"amount": 315, "currency": "USD"}}]},
+            "response_note": "Counter.",
+        },
+    }
+    view = Store._offer(offer)
+    assert view["counter"][0]["unit_price"] == "$3.15" and view["note_from_store"] == "Counter."
