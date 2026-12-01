@@ -130,12 +130,7 @@ integration: ## Start isolated test infrastructure and run real database and MQT
 	docker compose -f infra/compose/docker-compose.verify.yml up -d --wait
 	TEST_DATABASE_URL=postgresql://retail:retail_test_only@localhost:15432/retail_pricing_test $(PYTHON) -m pytest -q
 
-train: ## Train DQN and DDPG and export held-out comparisons
-	$(PYTHON) -m retail train --algorithm dqn --output artifacts/dqn.zip
-	$(PYTHON) -m retail train --algorithm ddpg --output artifacts/ddpg.zip
-	$(PYTHON) -m retail evaluate --dqn artifacts/dqn.zip --ddpg artifacts/ddpg.zip
-
-forecast: ## Evaluate mean, seasonal, Prophet and LSTM forecasts
+forecast: ## Compare mean, seasonal and (if installed) Prophet/LSTM forecasts on a holdout
 	$(PYTHON) -m retail forecast --methods mean,seasonal,prophet,lstm
 
 secure-identities: ## Create a private local CA and role-specific MQTT certificates

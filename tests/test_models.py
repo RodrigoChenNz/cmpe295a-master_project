@@ -2,47 +2,23 @@ from decimal import Decimal
 from pathlib import Path
 import json
 
-import numpy as np
 import pytest
-from gymnasium.utils.env_checker import check_env
 from jsonschema import ValidationError
 
-from retail.simulation import RetailPricingEnv, RetailConfig
-from retail.pricing import PricingPolicy
-from retail.explain import explain_price
+from retail.pricing import RULES, RulePolicy
+from retail.explain import explanation, rationale, reason_tag
 from retail.forecasting import forecast, inventory_estimate
 from retail.device import DisplayStore
 from retail.contracts import validate, validator
 from app.gate import evaluate
 
-
-@pytest.mark.parametrize("continuous", [False, True])
-def test_environment_gym_contract_and_seed(continuous):
-    env = RetailPricingEnv(continuous=continuous)
-    check_env(env, skip_render_check=True)
-
-    def rollout():
-        obs, _ = env.reset(seed=123)
-        out = []
-        for _ in range(30):
-            obs, reward, _, done, info = env.step(np.array([0.25]) if continuous else 3)
-            assert env.observation_space.contains(obs)
-            out.append((reward, info))
-        assert done
-        return out
-
-    assert rollout() == rollout()
-
-
-def test_reward_and_inventory_limits():
-    env = RetailPricingEnv(config=RetailConfig(warmup_episodes=0))
-    env.reset(seed=42)
-    _, reward, _, _, info = env.step(4)
-    assert reward == pytest.approx(
-        info["profit"] - 0.3 * info["volatility"] - 0.5 * info["churn_proxy"]
-    )
-    assert 0 <= env.inventory <= 200
-    assert info["stockouts"] >= 0
+STATE = dict(
+    current_price=12.50,
+    competitor_price=13.40,
+    units_on_hand=160,
+    sales_history=[18] * 21 + [24] * 7,
+    unit_cost=8,
+)
 
 
 @pytest.mark.parametrize(
@@ -70,14 +46,44 @@ def test_gate_decimal_boundaries(current, proposed, threshold, expected):
     )
 
 
-def test_exact_price_shapley_reconstructs_price():
-    p = PricingPolicy()
-    x = np.array([0.9, 0.7, 0.65, 0.45, 0.3, 0.5], dtype=np.float32)
-    base, values = explain_price(p, x, cost=8, minimum=8.4, maximum=15.2)
-    assert base + sum(v["value"] for v in values) == pytest.approx(
-        p.price(x, cost=8, minimum=8.4, maximum=15.2), abs=1e-5
+def test_rule_proposal_is_additive_bounded_and_explained():
+    result = RulePolicy().propose(STATE, cost=8, minimum=8.4, maximum=15.2, dead_stock_risk=0.1)
+    assert result.base + sum(c["value"] for c in result.contributions) == result.price
+    assert {c["feature"] for c in result.contributions} == set(RULES)
+    assert 8.4 <= float(result.price) <= 15.2
+    assert str(result.price)[-1] == "9"  # psychological price ending
+    assert result.shap == sorted(result.shap, key=lambda c: abs(c["value"]), reverse=True)
+    body = explanation(result)
+    assert body["method"] == "additive_rules"
+    assert body["base_value"] + sum(c["value"] for c in body["shap"]) == pytest.approx(
+        float(result.price), abs=1e-6
     )
-    assert all(v["feature"] for v in values)
+    assert len(reason_tag(result)) <= 16
+    assert "rules-1.0" in rationale(result)
+    validate(
+        "explain",
+        dict(
+            product_id="SKU-001",
+            decision_id="8f5b3d0e-7b1a-4e9b-9c7d-1234567890ab",
+            ts="2026-11-30T00:00:00Z",
+            **body,
+        ),
+    )
+
+
+def test_owner_limits_and_damping_are_explained():
+    tight = RulePolicy().propose(STATE, cost=8, minimum=8.4, maximum=12.59)
+    assert float(tight.price) <= 12.59
+    assert any(c["feature"] == "owner_limits" and c["value"] != 0 for c in tight.contributions)
+    loud = RulePolicy().propose(STATE, cost=8, minimum=8.4, maximum=15.2)
+    quiet = RulePolicy(damping=0.5).propose(STATE, cost=8, minimum=8.4, maximum=15.2)
+    assert abs(float(quiet.price) - 12.50) <= abs(float(loud.price) - 12.50) + 0.1
+    flat = RulePolicy().propose(
+        {**STATE, "competitor_price": 12.50, "sales_history": [18] * 28},
+        cost=8, minimum=8.4, maximum=15.2,
+    )
+    assert float(flat.price) in (12.49, 12.50, 12.59)
+    assert reason_tag(flat) in ("No change", "Price check")
 
 
 def test_forecast_chronological_baselines():
