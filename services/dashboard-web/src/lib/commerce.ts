@@ -27,6 +27,19 @@ export interface Checkout {
   order?: { id: string };
   expires_at: string;
 }
+export interface Impact {
+  since: string;
+  horizon_days: number;
+  margin_gained: { estimated: string; decisions: number; observed_decisions: number; observed_gross_profit_24h: string; basis: string };
+  procurement: { purchase_orders: number; units: number; committed: string; gross_profit_protected: string; basis: string };
+  passed_to_customers: { markdowns: string; deal_discounts: string; deals: number; total: string; basis: string };
+  net: string;
+  sales: { revenue: string; gross_profit: string; units: number; orders: number };
+  series: { day: string; margin: string; customers: string; procurement: string }[];
+  decisions: { product_id: string; name: string; from: string; to: string; status: string; reason_tag: string; decided_at: string; forecast_daily: number; estimated_value: string; observed: { units: number; revenue: string; gross_profit: string } | null }[];
+  deals: { decision_id: string; decided_by: string | null; units: number; discount: string; at: string }[];
+  purchase_orders: { po_id: string; status: string; units: number; cost: string; gross_profit_protected: string; at: string }[];
+}
 export interface Wallet {
   balance_minor: number;
   currency: string;

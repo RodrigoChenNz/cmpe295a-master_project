@@ -202,3 +202,44 @@
     padding: 16px;
   }
 }
+
+/* Impact tab: a small stacked-by-day bar chart drawn with plain spans. */
+.bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  height: 160px;
+  padding: 8px 0;
+}
+.barDay {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  height: 100%;
+}
+.barStack {
+  flex: 1;
+  width: 100%;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 2px;
+}
+.barStack span {
+  display: block;
+  width: 30%;
+  min-height: 2px;
+  border-radius: 3px 3px 0 0;
+}
+.barMargin, .legendMargin { background: #2f7d5b; }
+.barProc, .legendProc { background: #4a78b8; }
+.barCust, .legendCust { background: #d9842b; }
+.legendMargin, .legendProc, .legendCust {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  margin: 0 4px 0 10px;
+  vertical-align: middle;
+}

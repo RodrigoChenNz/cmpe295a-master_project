@@ -7,6 +7,7 @@ import {
   usd,
   when,
   type Decision,
+  type Impact,
   type Ledger,
   type Market,
   type Movement,
@@ -110,6 +111,7 @@ function Table({
 }
 const titles: Record<string, string> = {
   overview: "Commerce settings",
+  impact: "Impact",
   decisions: "Decisions inbox",
   agent: "Store agent",
   market: "Market research",
@@ -1109,6 +1111,128 @@ function ProductCommerce({
     </tr>
   );
 }
+const money = (v: string | number) =>
+  new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(Number(v));
+const signed = (v: string | number) => (Number(v) >= 0 ? "+" : "-") + money(Math.abs(Number(v)));
+
+function ImpactView() {
+  const impact = useData<Impact>("/api/impact?days=30");
+  const d = impact.data;
+  if (!d) return <ErrorText text={impact.error || ""} />;
+  const bars = d.series.slice(-14);
+  const peak = Math.max(1, ...bars.map((b) => Math.max(Number(b.margin), Number(b.customers), Number(b.procurement))));
+  return (
+    <>
+      <section className={s.card}>
+        <h2>Net impact of the agent's decisions</h2>
+        <p className={s.small}>
+          Since {d.since}. Estimates use the demand forecast over the next {d.horizon_days} days; observed figures are
+          real (simulated) sales after approval. Nothing here claims causality.
+        </p>
+        <div className={s.metric}>
+          <div>
+            Margin gained
+            <strong>{money(d.margin_gained.estimated)}</strong>
+            <span className={s.small}>{d.margin_gained.decisions} approved price increases</span>
+          </div>
+          <div>
+            Procurement protected
+            <strong>{money(d.procurement.gross_profit_protected)}</strong>
+            <span className={s.small}>
+              {d.procurement.units} units on {d.procurement.purchase_orders} purchase orders, {money(d.procurement.committed)} committed
+            </span>
+          </div>
+          <div>
+            Passed to customers
+            <strong>{money(d.passed_to_customers.total)}</strong>
+            <span className={s.small}>
+              {money(d.passed_to_customers.markdowns)} in markdowns, {money(d.passed_to_customers.deal_discounts)} on {d.passed_to_customers.deals} bulk deals
+            </span>
+          </div>
+          <div>
+            Net to the store
+            <strong>{signed(d.net)}</strong>
+            <span className={s.small}>margin gained + procurement protected - passed to customers</span>
+          </div>
+          <div>
+            Sales in the period
+            <strong>{money(d.sales.revenue)}</strong>
+            <span className={s.small}>
+              {d.sales.orders} orders, {d.sales.units} units, {money(d.sales.gross_profit)} gross profit
+            </span>
+          </div>
+        </div>
+      </section>
+      {bars.length > 0 && (
+        <section className={s.card}>
+          <h3>By day</h3>
+          <div className={s.bars} role="img" aria-label="Daily impact by bucket">
+            {bars.map((b) => (
+              <div key={b.day} className={s.barDay} title={`${b.day}: margin ${money(b.margin)}, procurement ${money(b.procurement)}, customers ${money(b.customers)}`}>
+                <div className={s.barStack}>
+                  <span className={s.barMargin} style={{ height: `${(Number(b.margin) / peak) * 100}%` }} />
+                  <span className={s.barProc} style={{ height: `${(Number(b.procurement) / peak) * 100}%` }} />
+                  <span className={s.barCust} style={{ height: `${(Number(b.customers) / peak) * 100}%` }} />
+                </div>
+                <span className={s.small}>{b.day.slice(5)}</span>
+              </div>
+            ))}
+          </div>
+          <p className={s.small}>
+            <span className={s.legendMargin} /> margin gained <span className={s.legendProc} /> procurement protected{" "}
+            <span className={s.legendCust} /> passed to customers
+          </p>
+        </section>
+      )}
+      <section className={s.card}>
+        <h3>Approved price changes</h3>
+        <p className={s.small}>{d.margin_gained.basis}</p>
+        <Table headers={["Product", "From", "To", "Reason", "Forecast/day", "Estimated", "Observed 24h"]}>
+          {d.decisions.slice().reverse().map((x) => (
+            <tr key={x.product_id + x.decided_at}>
+              <td>{x.name}</td>
+              <td>{money(x.from)}</td>
+              <td>{money(x.to)}</td>
+              <td>{x.reason_tag}</td>
+              <td>{x.forecast_daily.toFixed(1)}</td>
+              <td>{signed(x.estimated_value)}</td>
+              <td>{x.observed ? `${x.observed.units} units, ${money(x.observed.gross_profit)} profit` : "not yet measured"}</td>
+            </tr>
+          ))}
+        </Table>
+      </section>
+      <section className={s.card}>
+        <h3>Bulk deals on completed orders</h3>
+        <p className={s.small}>{d.passed_to_customers.basis}</p>
+        <Table headers={["When", "Decided by", "Units", "Discount given"]}>
+          {d.deals.slice().reverse().map((x) => (
+            <tr key={x.decision_id}>
+              <td>{when(x.at)}</td>
+              <td>{x.decided_by || "owner"}</td>
+              <td>{x.units}</td>
+              <td>{money(x.discount)}</td>
+            </tr>
+          ))}
+        </Table>
+      </section>
+      <section className={s.card}>
+        <h3>Purchase orders on the agent's advice</h3>
+        <p className={s.small}>{d.procurement.basis}</p>
+        <Table headers={["When", "Status", "Units", "Cost", "Gross profit protected"]}>
+          {d.purchase_orders.slice().reverse().map((x) => (
+            <tr key={x.po_id}>
+              <td>{when(x.at)}</td>
+              <td>{x.status.replaceAll("_", " ")}</td>
+              <td>{x.units}</td>
+              <td>{money(x.cost)}</td>
+              <td>{money(x.gross_profit_protected)}</td>
+            </tr>
+          ))}
+        </Table>
+      </section>
+    </>
+  );
+}
 function Overview({ manager }: { manager: boolean }) {
   const status = useData<{
     inventory_ledger_enabled: boolean;
@@ -1473,7 +1597,9 @@ export function Commerce() {
             </NavLink>
           ))}
       </nav>
-      {section === "decisions" ? (
+      {section === "impact" ? (
+        <ImpactView />
+      ) : section === "decisions" ? (
         <Decisions manager={manager} />
       ) : section === "agent" ? (
         <Agent manager={manager} />

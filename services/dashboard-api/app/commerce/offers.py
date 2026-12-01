@@ -97,6 +97,9 @@ async def make_offer(sid: UUID, body: Offer, request: Request):
             expiry = min(session["expires_at"], datetime.now(timezone.utc) + timedelta(hours=2))
             value = {
                 **body.model_dump(),
+                # The quoted prices at the time of the offer, so the discount a deal
+                # passes to the buyer can be measured after the cart is repriced.
+                "list_prices": {x.id: cart[x.id]["item"]["price"] for x in body.line_items},
                 "counter": None,
                 "response_note": "Accepted by owner policy."
                 if okay
