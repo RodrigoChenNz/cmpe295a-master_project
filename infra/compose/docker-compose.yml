@@ -88,6 +88,8 @@ services:
       # even though the API is reachable as `dashboard-api` on this network.
       VITE_API_URL: http://localhost:${API_PORT:-8000}
       VITE_WS_URL: ws://localhost:${API_PORT:-8000}/ws/stream
+      # Poll the bind-mounted source: Docker Desktop passes no file events through.
+      VITE_POLL: "1"
     volumes:
       # The source, bind-mounted, so the dev server actually hot reloads. The
       # image COPYs src too, which is what makes it runnable standalone — but
