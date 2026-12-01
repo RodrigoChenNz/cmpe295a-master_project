@@ -31,8 +31,8 @@ services:
       PRICING_POLICY: ${PRICING_POLICY:-dqn}
       PRICING_MODEL: ${PRICING_MODEL:?Select a trained checkpoint under /srv/artifacts/}
     volumes:
-      - ../secrets/certs:/srv/certs:ro
-      - ../artifacts:/srv/artifacts:ro
+      - ../../secrets/certs:/srv/certs:ro
+      - ../../artifacts:/srv/artifacts:ro
     depends_on:
       api: {condition: service_healthy}
     restart: unless-stopped

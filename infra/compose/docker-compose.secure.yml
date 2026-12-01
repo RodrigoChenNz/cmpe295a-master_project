@@ -3,9 +3,9 @@ services:
   mosquitto:
     ports: !override ["127.0.0.1:8883:8883"]
     volumes:
-      - ../secrets/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
-      - ../secrets/acl:/mosquitto/config/acl:ro
-      - ../secrets/certs:/mosquitto/certs:ro
+      - ../../secrets/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - ../../secrets/acl:/mosquitto/config/acl:ro
+      - ../../secrets/certs:/mosquitto/certs:ro
     healthcheck:
       test: ["CMD-SHELL", "mosquitto_pub -h localhost -p 8883 --cafile /mosquitto/certs/ca.pem --cert /mosquitto/certs/api.pem --key /mosquitto/certs/api.key -t retail/label/health/ping -m '{}' -q 1"]
   dashboard-api:

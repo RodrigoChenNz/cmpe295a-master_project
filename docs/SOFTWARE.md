@@ -179,7 +179,7 @@ MQTT_CERT_FILE=secrets/certs/pricing.pem MQTT_KEY_FILE=secrets/certs/pricing.key
 Optional security integration tests:
 
 ```sh
-docker compose -f infra/docker-compose.tls-test.yml up -d
+docker compose -f infra/compose/docker-compose.tls-test.yml up -d
 TLS_TEST_PORT=18884 .venv/bin/python -m pytest -q tests/test_tls.py
 ```
 

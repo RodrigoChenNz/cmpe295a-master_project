@@ -8,8 +8,8 @@ services:
       POSTGRES_PASSWORD: ${DB_PASSWORD:?Set a private database password}
       POSTGRES_DB: retail_pricing
     volumes:
-      - ./postgres/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
-      - ./postgres/02-shelfiq.sql:/docker-entrypoint-initdb.d/02-shelfiq.sql:ro
+      - ../postgres/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+      - ../postgres/02-shelfiq.sql:/docker-entrypoint-initdb.d/02-shelfiq.sql:ro
       - store-data:/var/lib/postgresql/data
     healthcheck:
       test: [CMD-SHELL, 'pg_isready -U retail -d retail_pricing']
@@ -20,9 +20,9 @@ services:
   mosquitto:
     image: eclipse-mosquitto:2.0
     volumes:
-      - ../secrets/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
-      - ../secrets/acl:/mosquitto/config/acl:ro
-      - ../secrets/certs:/mosquitto/certs:ro
+      - ../../secrets/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - ../../secrets/acl:/mosquitto/config/acl:ro
+      - ../../secrets/certs:/mosquitto/certs:ro
       - mqtt-data:/mosquitto/data
     restart: unless-stopped
   api:
@@ -51,8 +51,8 @@ services:
       SHELFIQ_BOOTSTRAP_NAME: ${SHELFIQ_BOOTSTRAP_NAME:-Store administrator}
       SHELFIQ_BOOTSTRAP_PASSWORD: ${SHELFIQ_BOOTSTRAP_PASSWORD:?Set a private bootstrap password}
     volumes:
-      - ../secrets/certs:/srv/certs:ro
-      - ../secrets/ucp/business.pem:/srv/ucp/business.pem:ro
+      - ../../secrets/certs:/srv/certs:ro
+      - ../../secrets/ucp/business.pem:/srv/ucp/business.pem:ro
     command: [uvicorn, app.main:app, --host, 0.0.0.0, --port, '8000', --proxy-headers, --forwarded-allow-ips, '172.29.50.10']
     depends_on:
       postgres: {condition: service_healthy}
@@ -65,7 +65,7 @@ services:
       STORE_DOMAIN: ${STORE_DOMAIN:?Set the owned store domain}
     ports: ['80:80','443:443']
     volumes:
-      - ./deploy/routes.caddy:/etc/caddy/routes.caddy:ro
+      - ../deploy/routes.caddy:/etc/caddy/routes.caddy:ro
       - caddy-data:/data
       - caddy-config:/config
     networks:

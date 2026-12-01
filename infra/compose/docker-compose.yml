@@ -24,7 +24,7 @@ services:
                       # Host side is 9101, not 9001: 9001 collides with Penpot
                       # and other common local stacks. Container side stays 9001.
     volumes:
-      - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - ../mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
       - mosquitto-data:/mosquitto/data
       - mosquitto-log:/mosquitto/log
     restart: unless-stopped
@@ -48,8 +48,8 @@ services:
       # 01 mirrors contracts/ and needs all four approvals to change.
       # 02 is console-side only; see its header. The sample seed (03) is not
       # mounted here: it belongs to docker-compose.demo.yml (`make demo`).
-      - ./postgres/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
-      - ./postgres/02-shelfiq.sql:/docker-entrypoint-initdb.d/02-shelfiq.sql:ro
+      - ../postgres/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+      - ../postgres/02-shelfiq.sql:/docker-entrypoint-initdb.d/02-shelfiq.sql:ro
       - postgres-data:/var/lib/postgresql/data
     restart: unless-stopped
     healthcheck:
@@ -81,7 +81,7 @@ services:
     restart: unless-stopped
 
   dashboard-web:
-    build: ../services/dashboard-web
+    build: ../../services/dashboard-web
     container_name: rp-web
     environment:
       # The browser resolves these, not the container, so they are localhost
@@ -93,9 +93,9 @@ services:
       # image COPYs src too, which is what makes it runnable standalone — but
       # without this mount every edit needs a rebuild, and a container running
       # a dev server against a frozen copy of the code is the worst of both.
-      - ../services/dashboard-web/src:/srv/src:ro
-      - ../services/dashboard-web/index.html:/srv/index.html:ro
-      - ../services/dashboard-web/public:/srv/public:ro
+      - ../../services/dashboard-web/src:/srv/src:ro
+      - ../../services/dashboard-web/index.html:/srv/index.html:ro
+      - ../../services/dashboard-web/public:/srv/public:ro
       # Anonymous volume so the container keeps its own node_modules: the host
       # may have none, or have them built for a different platform.
       - /srv/node_modules

@@ -12,7 +12,7 @@ services:
   postgres:
     volumes:
       # Applied after 01 and 02, on first start of an empty volume only.
-      - ./postgres/03-seed.sql:/docker-entrypoint-initdb.d/03-seed.sql:ro
+      - ../postgres/03-seed.sql:/docker-entrypoint-initdb.d/03-seed.sql:ro
       # Same target as the base file's mount, so this replaces it.
       - postgres-demo-data:/var/lib/postgresql/data
 
@@ -41,7 +41,7 @@ services:
       MQTT_PORT: 1883
       DATABASE_URL: postgresql://retail:retail_dev_only@postgres:5432/retail_pricing
     volumes:
-      - ../tools:/srv/tools:ro
+      - ../../tools:/srv/tools:ro
     depends_on:
       # After the API, so the seed has been applied and the bridge is listening
       # before the first proposal goes out.

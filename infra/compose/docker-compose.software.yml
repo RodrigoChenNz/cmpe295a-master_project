@@ -2,7 +2,7 @@
 services:
   postgres:
     volumes:
-      - ./postgres/03-seed.sql:/docker-entrypoint-initdb.d/03-seed.sql:ro
+      - ../postgres/03-seed.sql:/docker-entrypoint-initdb.d/03-seed.sql:ro
       - postgres-software-data:/var/lib/postgresql/data
   dashboard-api:
     environment:
@@ -43,7 +43,7 @@ services:
       PRICING_POLICY: ${PRICING_POLICY:-rule}
       PRICING_MODEL: ${PRICING_MODEL:-}
     volumes:
-      - ../artifacts:/srv/artifacts:ro
+      - ../../artifacts:/srv/artifacts:ro
     depends_on:
       dashboard-api: {condition: service_healthy}
     restart: unless-stopped
