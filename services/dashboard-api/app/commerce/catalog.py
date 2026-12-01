@@ -153,20 +153,59 @@ async def lookup(body: Lookup, request: Request):
     }
 
 
+FACTOR_NAMES = {
+    "seasonality": "season and events",
+    "competitor_price": "competitor prices",
+    "demand": "demand forecast",
+    "inventory": "stock position",
+    "owner_limits": "owner price limits",
+    "rounding": "rounding to a 9",
+}
+
+
 @router.get("/api/public/products/{pid}/why")
 async def why(pid: str):
+    """The public explanation of a price: who approved it, when, and when the price
+    came from the agent, the signed contribution of every pricing factor."""
     row = await db.fetchrow(
-        """SELECT h.*,p.online_price FROM price_history h JOIN products p USING(product_id)
+        """SELECT h.*,p.online_price,p.name FROM price_history h JOIN products p USING(product_id)
         WHERE product_id=$1 AND p.online AND p.archived_at IS NULL ORDER BY h.id DESC LIMIT 1""",
         pid,
     )
     if not row:
         raise HTTPException(404, "Product not available.")
-    return {
+    out = {
+        "product_id": pid,
+        "name": row["name"],
         "price": str(row["online_price"] or row["price"]),
         "changed_at": row["ts"].isoformat(),
         "reason_tag": row["reason_tag"],
-        "sentence": "The store set a separate online price."
-        if row["online_price"]
-        else f"The store approved this price with the reason: {row['reason_tag']}.",
+        "approval": row["approval"],
+        "factors": [],
     }
+    decision = None
+    if row["decision_id"]:
+        decision = await db.fetchrow(
+            """SELECT pr.current_price,pr.proposed_price,pr.final_price,pr.rationale,pr.agent_version,s.shap
+            FROM proposals pr LEFT JOIN shap_vectors s USING(decision_id) WHERE pr.decision_id=$1""",
+            row["decision_id"],
+        )
+    if row["online_price"]:
+        out["sentence"] = "The store set a separate online price."
+    elif decision and decision["shap"]:
+        factors = sorted(decision["shap"], key=lambda f: -abs(float(f["value"])))
+        out["factors"] = [
+            {"factor": f["feature"], "label": FACTOR_NAMES.get(f["feature"], f["feature"]), "usd": round(float(f["value"]), 2)}
+            for f in factors
+        ]
+        out["previous_price"] = str(decision["current_price"])
+        top = [f for f in out["factors"] if abs(f["usd"]) >= 0.01][:3]
+        parts = ", ".join(f"{f['label']} {'+' if f['usd'] > 0 else '-'}${abs(f['usd']):.2f}" for f in top)
+        verb = "approved" if row["approval"] == "manager" else "amended" if row["approval"] == "override" else "auto-approved"
+        out["sentence"] = (
+            f"Moved from ${decision['current_price']} to ${row['price']} on {row['ts'].date().isoformat()}; "
+            f"the store {verb} the agent's proposal. Largest factors: {parts}."
+        )
+    else:
+        out["sentence"] = f"The store approved this price with the reason: {row['reason_tag']}."
+    return out
