@@ -8,6 +8,8 @@ import {
   when,
   type Decision,
   type Impact,
+  type LoadResult,
+  type Platform,
   type Ledger,
   type Market,
   type Movement,
@@ -1233,6 +1235,109 @@ function ImpactView() {
     </>
   );
 }
+function PlatformCard({ manager }: { manager: boolean }) {
+  const platform = useData<Platform>("/api/demo/platform");
+  const [result, setResult] = useState<LoadResult | null>(null);
+  const [running, setRunning] = useState(false);
+  const [error, setError] = useState("");
+  const [resetNote, setResetNote] = useState("");
+  const p = platform.data;
+  async function runLoad() {
+    setRunning(true);
+    setError("");
+    try {
+      setResult(await mutate<LoadResult>("/api/demo/load", { requests: 300, concurrency: 25, messages: 200 }));
+      await platform.load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setRunning(false);
+    }
+  }
+  async function resetDemo() {
+    if (!window.confirm("Reset the demo? Every order, offer, decision, run and wallet is cleared and the baseline catalogue comes back.")) return;
+    setRunning(true);
+    setError("");
+    try {
+      const r = await mutate<{ products: number; cleared: string[] }>("/api/demo/reset", {});
+      setResetNote(`Reset done: ${r.products} products restored, ${r.cleared.length} tables cleared.`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setRunning(false);
+    }
+  }
+  return (
+    <section className={s.card}>
+      <h2>Platform</h2>
+      <p className={s.small}>
+        Production tenets on a laptop: a shared read cache for the storefront, a keyed worker pool for shelf
+        messages, a durable outbox for prices, and Prometheus metrics at <code>/metrics</code>.
+      </p>
+      {p && (
+        <div className={s.metric}>
+          <div>
+            Read cache
+            <strong>{p.cache}</strong>
+            <span className={s.small}>5 s entries, dropped on every price or stock change</span>
+          </div>
+          <div>
+            Ingest workers
+            <strong>{p.ingest.workers}</strong>
+            <span className={s.small}>
+              {p.ingest.queued} queued, {p.ingest.handled} handled, {p.ingest.failed} failed
+            </span>
+          </div>
+          <div>
+            Outbox
+            <strong>{p.outbox_pending}</strong>
+            <span className={s.small}>prices waiting for the broker ({p.broker_connected ? "connected" : "down"})</span>
+          </div>
+        </div>
+      )}
+      <ErrorText text={platform.error || error} />
+      {manager && p?.demo_mode && (
+        <div className={s.actions}>
+          <button disabled={running} onClick={() => void runLoad()}>
+            {running ? "Running…" : "Run load test"}
+          </button>
+          <button disabled={running} onClick={() => void resetDemo()}>
+            Reset demo
+          </button>
+          <a href={p.grafana_url} target="_blank" rel="noreferrer">
+            Grafana dashboard
+          </a>
+        </div>
+      )}
+      {resetNote && <p className={s.note}>{resetNote}</p>}
+      {result && (
+        <>
+          <div className={s.metric}>
+            <div>
+              Storefront burst
+              <strong>{result.http.per_second ?? "?"} req/s</strong>
+              <span className={s.small}>
+                {result.http.requests} requests at {result.http.concurrency} in flight; p50 {result.http.p50_ms} ms, p95{" "}
+                {result.http.p95_ms} ms, max {result.http.max_ms} ms; cache {result.http.cache}
+              </span>
+            </div>
+            <div>
+              Shelf messages
+              <strong>{result.ingest.per_second ?? "?"} msg/s</strong>
+              <span className={s.small}>
+                {result.ingest.messages} state messages through {result.ingest.workers ?? "?"} workers in {result.ingest.seconds} s; queue peaked at{" "}
+                {result.ingest.peak_queue}, {result.ingest.failed ?? 0} failed
+              </span>
+            </div>
+          </div>
+          <p className={s.small}>
+            Statuses: {Object.entries(result.http.statuses).map(([k, v]) => `${k}: ${v}`).join(", ")}. {result.note}
+          </p>
+        </>
+      )}
+    </section>
+  );
+}
 function Overview({ manager }: { manager: boolean }) {
   const status = useData<{
     inventory_ledger_enabled: boolean;
@@ -1271,6 +1376,7 @@ function Overview({ manager }: { manager: boolean }) {
   });
   return (
     <>
+      <PlatformCard manager={manager} />
       <section className={s.card}>
         <h2>Development commerce</h2>
         <p>

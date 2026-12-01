@@ -40,6 +40,20 @@ export interface Impact {
   deals: { decision_id: string; decided_by: string | null; units: number; discount: string; at: string }[];
   purchase_orders: { po_id: string; status: string; units: number; cost: string; gross_profit_protected: string; at: string }[];
 }
+export interface Platform {
+  demo_mode: boolean;
+  cache: string;
+  ingest: { workers: number; queued: number; handled: number; failed: number; busy_seconds: number };
+  outbox_pending: number;
+  broker_connected: boolean;
+  metrics_path: string;
+  grafana_url: string;
+}
+export interface LoadResult {
+  http: { requests: number; concurrency: number; seconds: number; per_second: number | null; p50_ms: number | null; p95_ms: number | null; max_ms: number | null; mean_ms: number | null; statuses: Record<string, number>; cache: string };
+  ingest: { messages: number; handled?: number; failed?: number; seconds: number; peak_queue: number; per_second: number | null; workers?: number };
+  note: string;
+}
 export interface Wallet {
   balance_minor: number;
   currency: string;
