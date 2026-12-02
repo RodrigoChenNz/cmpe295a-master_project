@@ -70,8 +70,12 @@ python -m venv .venv && .venv/Scripts/pip install -r requirements-api.txt -r age
 python3 -m venv .venv && .venv/bin/pip install -r requirements-api.txt -r agents/shopper/requirements.txt      # macOS / Linux
 python tools/dev.py up              # creates .env from .env.example, builds and starts everything
 python tools/dev.py reset --run     # baseline catalogue, then one nightly run so the inbox has suggestions
-python -m agents.shopper            # the shopper agent, once ANTHROPIC_API_KEY is in .env
+python tools/dev.py shopper         # the Claude shopper agent in its own container, once ANTHROPIC_API_KEY is in .env
 ```
+
+Everything runs in Docker: PostgreSQL, Mosquitto, Redis, the API, the console, the four
+pipeline workers, the mock competitors, the shopper, and (with `--observe`) Prometheus and
+Grafana. The `tools/*.py` scripts are thin wrappers that call the API from the host.
 
 Then open <http://localhost:5173> and sign in with the account in `.env` (default
 `admin@admin.com` / `admin`). `python tools/dev.py up --observe` adds Grafana at
@@ -124,14 +128,18 @@ something, fix the compose file rather than writing it down.
 
 ```
 contracts/     ★ MQTT payload schemas — changing these needs all four approvals
-infra/           docker-compose, mosquitto config, postgres schema
 services/
   dashboard-api/ ✔ FastAPI · the decision gate · MQTT↔WS         Rodrigo
   dashboard-web/ ✔ React 19 · Vite · TypeScript · the console    Rodrigo
   competitors/     mock competitor stores (MegaMart, QuickShop) for the agent and the market step
 retail/          the pipeline workers: simulator, seasonal forecaster, rule-based pricing, device emulator
 agents/
-  shopper/         Claude shopping agent that buys from the store over the public API
+  shopper/         Claude shopping agent that buys from the store over the public API (Dockerfile included)
+infra/
+  compose/         docker-compose.yml + software / lan / observability overlays
+  demo/            baseline.json (the catalogue the reset restores) and images/ (a picture per SKU)
+  postgres/        numbered migrations and the seed
+  observability/   Prometheus scrape config and the Grafana dashboard
 edge/
   msp432/          firmware · 16x2 LCD driver                    Het
   gateway/         MQTT ↔ serial link (design not settled)       Het

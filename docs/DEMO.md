@@ -17,8 +17,13 @@ Sign in at <http://localhost:5173> with the account in `.env` (default
 - **Commerce → Commerce settings → Platform**: read cache `redis`, ingest
   workers 8, outbox 0, broker connected.
 - **Commerce → Decisions inbox**: 26 price proposals, 3 or 4 reorder
-  suggestions (sourdough, eggs, salmon), each with an explanation.
-- **Header**: the `$` counter shows 24-hour sales, the bell lists the inbox.
+  suggestions (sourdough, eggs, salmon), each with an explanation, a product
+  name and a picture.
+- **Header**: the `$` counter shows 24-hour sales; the bell's number is
+  everything waiting on the owner (price suggestions, reorders, bulk offers,
+  orders to ship, shelf trouble) and moves as visitors shop.
+- **Commerce → Market research**: MegaMart and QuickShop quotes sit around our
+  prices, some below, some above, never identical.
 - Grafana at <http://localhost:3000> (admin / admin) shows the ShelfIQ
   platform dashboard.
 
@@ -42,14 +47,26 @@ simulator, the competitors and the nightly agent all read it.
    competitors +$4.30, rounding). Approve it. Amend the milk to a round price.
    Reject something with a reason: the agent damps that product next time.
    Approve the sourdough reorder; it becomes a purchase order.
-3. **An outside agent shops.** On the visitor's laptop:
+3. **An outside agent shops.** On the visitor's laptop, with Python:
 
    ```bash
    pip install -r agents/shopper/requirements.txt
    set ANTHROPIC_API_KEY=...       # export on macOS
    set SHELFIQ_STORE_URL=http://192.168.x.y:8000
+   set COMPETITORS_URL=http://192.168.x.y:8100
    python -m agents.shopper
    ```
+
+   or with Docker only (from a clone of the repo):
+
+   ```bash
+   docker build -f agents/shopper/Dockerfile -t shelfiq-shopper .
+   docker run -it --rm -e ANTHROPIC_API_KEY=... -e SHELFIQ_STORE_URL=http://192.168.x.y:8000      -e COMPETITORS_URL=http://192.168.x.y:8100 shelfiq-shopper
+   ```
+
+   On the booth laptop itself, `python tools/dev.py shopper` runs the same
+   container on the stack's network. A visitor may ask for "20 gallons of
+   milk": the agent converts units, so expect 76 one-litre cartons.
 
    Ask: *compare the earbuds with other stores* → it lists ShelfIQ, MegaMart and
    QuickShop side by side. *Buy ten Oxford shirts, get me a bulk price* → the
@@ -58,15 +75,21 @@ simulator, the competitors and the nightly agent all read it.
    visitor says yes. *Pay from my wallet* → the order appears, the `$` counter
    pulses. *Why is the TV priced like that?* → the agent reads the store's own
    explanation. Ask for a 55-inch TV ×2 to see the wallet decline ($500 limit).
-4. **What it was worth.** Commerce → Impact: margin gained from approved
+4. **Ship, cancel, refund.** Commerce → Orders. Each line shows ordered,
+   shipped, delivered, canceled, returned and what is left to ship. There is no
+   separate refund button: *Cancel and refund* takes back units that have not
+   shipped, *Return and refund* takes back units that have; both credit the
+   buyer's demo wallet in the same transaction, and the shopper sees the balance
+   come back. The form only offers quantities the line can still take.
+5. **What it was worth.** Commerce → Impact: margin gained from approved
    increases, procurement protected by approved reorders, value passed to
    customers through markdowns and deals, net to the store, with the basis of
    every figure stated.
-5. **The shelf follows.** Each approved price is written to price history and a
+6. **The shelf follows.** Each approved price is written to price history and a
    durable outbox in the same transaction and published retained on
    `retail/price/{sku}`; a paired LCD or e-ink label redraws and confirms. The
    System page shows the broker and the display receiver.
-6. **It holds up under load.** Platform card → *Run load test*: 300 storefront
+7. **It holds up under load.** Platform card → *Run load test*: 300 storefront
    requests at 25 in flight plus 200 shelf messages through the keyed worker
    pool; p95 latency and messages per second are reported, and the Grafana
    panels move (requests/s, p95, ingest queue, cache hit rate). Pull the
@@ -92,6 +115,8 @@ buyer token and a fresh $500 wallet, so visitors never see each other's carts.
 | Console blank after an edit | The dev server polls the bind mount once a second; wait, or `docker restart rp-web`. |
 | Shopper says it cannot reach the store | Check `SHELFIQ_STORE_URL`, and that the laptop started with `--lan`. Firewalls on Windows prompt once for Docker; allow it. |
 | Shopper reports a 429 | The storefront allows 180 requests a minute per address. Wait a minute. |
+| Record event says the quantity exceeds what is left | Read the line's shipped/canceled columns: cancel covers unshipped units, return covers shipped ones. The form caps the number for you. |
+| Product pictures missing | `python tools/product_art.py` regenerates `infra/demo/images`; the reset re-links them. A real photo named `SKU-001.jpg` in that folder wins over the tile. |
 | No reorder suggestions after a run | Open purchase orders exclude a product. Reset the demo. |
 | Nightly run fails at forecast_sync or pricing | The workers take a minute after start to publish. Run again. |
 | Grafana shows no data | `--observe` was not passed, or Prometheus is still starting; check <http://localhost:9090/targets>. |
@@ -99,7 +124,8 @@ buyer token and a fresh $500 wallet, so visitors never see each other's carts.
 ## 5. What is simulated
 
 Payments (demo wallet), the supplier and its lead time, the competitors'
-prices (cost plus a per-category markup and a daily jitter), store observations
-(the simulator's demand per category with the retail calendar), and the
-forecast's dead-stock risk. The explanation, the ledger, the outbox, the cache,
-the worker pool and the metrics are the real code paths.
+prices (cost plus a per-store, per-category markup and an 8% daily swing, never
+equal to ours), store observations (the simulator's demand per category with
+the retail calendar), the forecast's dead-stock risk, and the product pictures
+(generated SVG tiles under `infra/demo/images`). The explanation, the ledger,
+the outbox, the cache, the worker pool and the metrics are the real code paths.
