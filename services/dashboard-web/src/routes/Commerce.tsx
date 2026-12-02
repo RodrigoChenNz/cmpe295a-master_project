@@ -16,6 +16,7 @@ import {
   when,
   type Decision,
   type Impact,
+  type Line,
   type LoadResult,
   type Platform,
   type Ledger,
@@ -503,6 +504,41 @@ function Agent({ manager }: { manager: boolean }) {
     </>
   );
 }
+/** What can happen to an order line, and how many units each event can still
+ *  take. A refund is not an event of its own: cancelling units that have not
+ *  shipped, or taking back units that have, refunds them to the buyer's wallet. */
+const EVENTS: {
+  type: string;
+  label: string;
+  refund: boolean;
+  allowed: (l: Line) => number;
+}[] = [
+  {
+    type: "shipped",
+    label: "Mark shipped",
+    refund: false,
+    allowed: (l) => l.quantity - l.canceled - l.fulfilled,
+  },
+  {
+    type: "delivered",
+    label: "Mark delivered",
+    refund: false,
+    allowed: (l) => l.fulfilled - l.delivered,
+  },
+  {
+    type: "canceled",
+    label: "Cancel and refund (not shipped yet)",
+    refund: true,
+    allowed: (l) => l.quantity - l.canceled - l.fulfilled,
+  },
+  {
+    type: "returned_to_sender",
+    label: "Return and refund (already shipped)",
+    refund: true,
+    allowed: (l) => l.fulfilled - l.returned,
+  },
+];
+
 function Orders({ editor }: { editor: boolean }) {
   const { data, error, load, pager } = usePaged<OrderRow>("/api/orders");
   const action = useAction(load);
@@ -518,14 +554,31 @@ function Orders({ editor }: { editor: boolean }) {
             {row.status} · {row.payload.buyer.email}
           </h2>
           <p className={s.small}>
-            {row.order_id} · {row.channel} · {when(row.created_at)} · test
-            payment
+            {row.order_id} · {row.channel} · {when(row.created_at)} ·{" "}
+            {row.payload.payment?.method === "wallet"
+              ? "paid from the demo wallet"
+              : "test payment"}
           </p>
           <Table
-            headers={["Product", "Ordered", "Shipped", "Returned", "Event"]}
+            headers={[
+              "Product",
+              "Ordered",
+              "Shipped",
+              "Delivered",
+              "Canceled",
+              "Returned",
+              "Left to ship",
+              "Event",
+            ]}
           >
             {row.payload.line_items.map((l) => {
               const key = row.order_id + l.id;
+              const current =
+                event[key] || EVENTS.find((e) => e.allowed(l) > 0)?.type || "shipped";
+              const spec = EVENTS.find((e) => e.type === current) || EVENTS[0];
+              const max = spec.allowed(l);
+              const n = Math.min(Math.max(1, qty[key] ?? max), Math.max(1, max));
+              const wallet = row.payload.payment?.method === "wallet";
               return (
                 <tr key={l.id}>
                   <td>
@@ -536,47 +589,53 @@ function Orders({ editor }: { editor: boolean }) {
                   </td>
                   <td>{l.quantity}</td>
                   <td>{l.fulfilled}</td>
+                  <td>{l.delivered}</td>
+                  <td>{l.canceled}</td>
                   <td>{l.returned}</td>
+                  <td>{l.quantity - l.canceled - l.fulfilled}</td>
                   <td>
                     {editor && (
                       <div className={s.form}>
                         <select
                           aria-label={`Event ${l.id}`}
-                          value={event[key] || "shipped"}
-                          onChange={(e) =>
-                            setEvent({ ...event, [key]: e.target.value })
-                          }
+                          value={current}
+                          onChange={(e) => {
+                            setEvent({ ...event, [key]: e.target.value });
+                            const rest = { ...qty };
+                            delete rest[key];
+                            setQty(rest);
+                          }}
                         >
-                          {[
-                            "shipped",
-                            "delivered",
-                            "canceled",
-                            "returned_to_sender",
-                          ].map((x) => (
-                            <option key={x}>{x}</option>
-                          ))}
+                          {EVENTS.map((e) => {
+                            const left = e.allowed(l);
+                            return (
+                              <option key={e.type} value={e.type} disabled={left === 0}>
+                                {e.label}
+                                {left === 0 ? " (none left)" : ` (up to ${left})`}
+                              </option>
+                            );
+                          })}
                         </select>
                         <input
                           aria-label={`Event quantity ${l.id}`}
                           type="number"
                           min="1"
-                          max={l.quantity}
-                          value={qty[key] || 1}
+                          max={Math.max(1, max)}
+                          value={n}
+                          disabled={max === 0}
                           onChange={(e) =>
                             setQty({ ...qty, [key]: Number(e.target.value) })
                           }
                         />
                         <button
-                          disabled={action.busy}
+                          disabled={action.busy || max === 0}
                           onClick={() =>
                             void action.run(() =>
                               mutate(
                                 "/api/orders/" + row.order_id + "/events",
                                 {
-                                  type: event[key] || "shipped",
-                                  line_items: [
-                                    { id: l.id, quantity: qty[key] || 1 },
-                                  ],
+                                  type: current,
+                                  line_items: [{ id: l.id, quantity: n }],
                                 },
                               ),
                             )
@@ -584,6 +643,13 @@ function Orders({ editor }: { editor: boolean }) {
                         >
                           Record event
                         </button>
+                        <span className={s.small}>
+                          {max === 0
+                            ? "Nothing left for this event."
+                            : spec.refund
+                              ? `Refunds ${usd(l.item.price * n)} to the buyer's ${wallet ? "demo wallet" : "test payment"}.`
+                              : `${n} of ${max} ${spec.type === "shipped" ? "left to ship" : "shipped, not yet delivered"}.`}
+                        </span>
                       </div>
                     )}
                   </td>
