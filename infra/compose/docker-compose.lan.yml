@@ -5,7 +5,8 @@
 #   docker compose --env-file .env -f infra/compose/docker-compose.yml \
 #     -f infra/compose/docker-compose.software.yml \
 #     -f infra/compose/docker-compose.lan.yml up -d
-# The browser resolves VITE_API_URL, so it must be the LAN address, not localhost.
+# The console follows the browser's host (VITE_API_URL=auto), so it works on
+# http://localhost:5173 at the booth and on http://${LAN_HOST}:5173 for visitors.
 services:
   dashboard-api:
     ports: !override
@@ -16,8 +17,13 @@ services:
     ports: !override
       - "0.0.0.0:5173:5173"
     environment:
-      VITE_API_URL: http://${LAN_HOST}:${API_PORT:-8000}
-      VITE_WS_URL: ws://${LAN_HOST}:${API_PORT:-8000}/ws/stream
+      # 'auto': the console calls the API on whichever host the browser used,
+      # localhost on the booth laptop or the Wi-Fi address on a visitor's device,
+      # so the session cookie stays same-site. A fixed LAN address here broke
+      # sign-in on localhost (the cookie became cross-site and Chrome dropped it).
+      VITE_API_URL: auto
+      VITE_WS_URL: auto
+      VITE_API_PORT: ${API_PORT:-8000}
   competitors:
     ports: !override
       - "0.0.0.0:8100:8100"

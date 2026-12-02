@@ -31,6 +31,9 @@ To let visitors' laptops reach the store, put this laptop's Wi-Fi address in
 `.env` as `LAN_HOST=192.168.x.y` and start with `python tools/dev.py up --lan`
 (add `--observe` if you want Grafana too). Visitors then use
 `SHELFIQ_STORE_URL=http://192.168.x.y:8000` and `COMPETITORS_URL=http://192.168.x.y:8100`.
+In this mode the console follows the browser's address: open it on
+<http://localhost:5173> at the booth or on `http://192.168.x.y:5173` from any
+device on the Wi-Fi; both keep the sign-in session.
 
 The calendar follows today's date. To replay a season, set
 `SHELFIQ_DEMO_DATE=2026-11-28` (Black Friday) in `.env` and restart; the

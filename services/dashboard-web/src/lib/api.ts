@@ -13,7 +13,17 @@ import type {
   SuggestionDetail, User, UserRow,
 } from './types';
 
-const BASE = (import.meta.env.VITE_API_URL ?? 'http://localhost:8000').replace(/\/$/, '');
+/** Where dashboard-api lives. 'auto' (booth mode) means the host the browser
+ *  used for the console, on VITE_API_PORT (8000): then localhost on the booth
+ *  laptop and the Wi-Fi address on a visitor's device both work, and the
+ *  session cookie stays same-site, which its SameSite=Lax attribute requires. */
+function resolveBase(): string {
+  const configured = import.meta.env.VITE_API_URL ?? 'http://localhost:8000';
+  if (configured !== 'auto') return configured.replace(/\/$/, '');
+  const port = import.meta.env.VITE_API_PORT ?? '8000';
+  return `${window.location.protocol}//${window.location.hostname}:${port}`;
+}
+const BASE = resolveBase();
 
 /** Product pictures are stored as the path the API serves them at
  *  (/static/products/SKU-001.svg); an <img> in the console needs the API's origin. */

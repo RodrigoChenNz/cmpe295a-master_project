@@ -8,14 +8,14 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ApiError } from './api';
+import { ApiError, api } from './api';
 import type { StreamEvent } from './types';
 
+// The socket goes to the same service the REST calls do, unless an explicit
+// VITE_WS_URL says otherwise ('auto' means the same as leaving it out).
+const explicit = import.meta.env.VITE_WS_URL;
 const WS_URL =
-  import.meta.env.VITE_WS_URL ||
-  (import.meta.env.VITE_API_URL || window.location.origin)
-    .replace(/^http/, 'ws')
-    .replace(/\/$/, '') + '/ws/stream';
+  explicit && explicit !== 'auto' ? explicit : api.base.replace(/^http/, 'ws') + '/ws/stream';
 
 type Listener = (event: StreamEvent) => void;
 
