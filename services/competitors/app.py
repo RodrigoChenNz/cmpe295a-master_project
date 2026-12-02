@@ -25,12 +25,12 @@ STORES = {
     "megamart": {
         "name": "MegaMart",
         "tagline": "Everyday low prices (mock competitor)",
-        "markup": {"*": 0.32, "Electronics": 0.20, "Clothing": 0.48, "Produce": 0.40},
+        "markup": {"*": 0.30, "Electronics": 0.19, "Clothing": 0.46, "Produce": 0.38, "Dairy": 0.31},
     },
     "quickshop": {
         "name": "QuickShop",
         "tagline": "Open late, around the corner (mock competitor)",
-        "markup": {"*": 0.58, "Produce": 0.75, "Dairy": 0.55, "Electronics": 0.30},
+        "markup": {"*": 0.62, "Produce": 0.80, "Dairy": 0.58, "Electronics": 0.34, "Bakery": 0.70},
     },
 }
 VERSION = "2026-08-25"
@@ -72,14 +72,24 @@ def ends_in_nine(cents):
 
 
 def quote(store, row, day=None):
+    """A store's price for one product on one day: cost plus the store's markup
+    for the category, a third of the season, and a per-day, per-store, per-SKU
+    swing of up to 8% either way. MegaMart lands around our shelf price, above
+    it about as often as below; QuickShop is dearer across the board. A quote
+    never equals our own shelf price to the cent: identical prices are not what
+    a real market looks like, so a tie is nudged a dime away."""
     day = day or today()
     cfg = STORES[store]
     markup = cfg["markup"].get(row["category"], cfg["markup"]["*"])
     factor, _ = season_factor(row["category"], day)
     seasonal = 1 + (factor - 1) * 0.3  # competitors lean into the season too
-    noise = 1 + 0.04 * jitter(f"{day}:{store}:{row['product_id']}")
-    cents = round(float(row["unit_cost"]) * 100 * (1 + markup) * seasonal * noise)
-    return {"price_minor": max(1, ends_in_nine(cents)), "available": in_stock(store, row["product_id"], day)}
+    swing = jitter(f"{day}:{store}:{row['product_id']}")
+    noise = 1 + 0.08 * swing
+    cents = ends_in_nine(round(float(row["unit_cost"]) * 100 * (1 + markup) * seasonal * noise))
+    ours = row.get("our_price")
+    if ours is not None and cents == round(float(ours) * 100):
+        cents += 10 if swing >= 0 else -10
+    return {"price_minor": max(1, cents), "available": in_stock(store, row["product_id"], day)}
 
 
 def in_stock(store, sku, day):
@@ -112,7 +122,9 @@ def product(store, row, day=None):
     }
 
 
-QUERY = "SELECT product_id,name,category,unit_cost FROM products WHERE archived_at IS NULL"
+QUERY = """SELECT product_id,name,category,unit_cost,
+ (SELECT price FROM price_history WHERE product_id=p.product_id ORDER BY id DESC LIMIT 1) AS our_price
+ FROM products p WHERE archived_at IS NULL"""
 
 
 @app.get("/health")

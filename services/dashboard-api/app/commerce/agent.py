@@ -127,6 +127,15 @@ async def review_outcomes(rid):
 
 
 async def market_research(rid):
+    imported, stores = await competitor_market()
+    if stores:
+        # The simulator's competitor_price is the lowest mock-store quote, so
+        # importing it as well would list the same number twice under a
+        # different name. With the stores answering, their quotes are the evidence.
+        return (
+            f"Imported {imported} prices from {stores} mock competitor stores, each with "
+            "its source and URL; the simulator's market reading was skipped as a duplicate."
+        )
     async with db.pool().acquire() as conn, conn.transaction():
         # Source observation ids make retries reproducible instead of inventing web evidence.
         rows = await conn.fetch("""SELECT DISTINCT ON(product_id) product_id,payload,ts FROM store_observations
@@ -145,11 +154,7 @@ async def market_research(rid):
                 Decimal(str(payload["competitor_price"])),
                 row["ts"],
             )
-    imported, stores = await competitor_market()
-    return (
-        f"Imported {len(rows)} simulator observations and {imported} prices from "
-        f"{stores} mock competitor stores, each with its source and URL."
-    )
+    return f"Imported {len(rows)} simulator observations; no competitor stores are configured."
 
 
 async def competitor_market():
