@@ -842,10 +842,12 @@
 
 .ticker {
   display: inline-flex;
-  align-items: baseline;
+  align-items: center;
   gap: 5px;
   height: 34px;
+  box-sizing: border-box;
   padding: 0 10px;
+  line-height: 1;
   border: 1px solid var(--border-card);
   border-radius: var(--r);
   background: var(--surface);
@@ -871,5 +873,6 @@
 }
 .tickerLabel {
   font-size: 11px;
+  line-height: 1;
   color: var(--ink-muted, #666);
 }
