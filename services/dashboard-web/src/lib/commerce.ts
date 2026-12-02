@@ -192,6 +192,7 @@ export interface CatalogProduct {
   id: string;
   title: string;
   description: { plain: string };
+  media?: { type: string; url: string }[];
   variants: {
     price: { amount: number; currency: string };
     availability: { available: boolean };

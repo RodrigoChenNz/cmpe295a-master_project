@@ -15,6 +15,7 @@ import {
   type Order,
   type Wallet,
 } from "../lib/commerce";
+import { mediaUrl } from "../lib/api";
 import s from "./Commerce.module.css";
 
 function useBuyerOrder(id: string | undefined) {
@@ -89,12 +90,11 @@ function BuyerOrder() {
 }
 function ProductWhy() {
   const { id } = useParams();
-  const [why, setWhy] = useState<{ sentence: string; price: string } | null>(
-    null,
-  );
+  type Why = { sentence: string; price: string; name?: string; images?: string[] };
+  const [why, setWhy] = useState<Why | null>(null);
   const [error, setError] = useState("");
   useEffect(() => {
-    shop<{ sentence: string; price: string }>(`/api/public/products/${id}/why`)
+    shop<Why>(`/api/public/products/${id}/why`)
       .then(setWhy)
       .catch((e) => setError(e.message));
   }, [id]);
@@ -104,6 +104,10 @@ function ProductWhy() {
       {error && <p role="alert">{error}</p>}
       {why && (
         <>
+          {why.images?.[0] && (
+            <img className={s.cardImg} src={mediaUrl(why.images[0])} alt="" />
+          )}
+          {why.name && <h3>{why.name}</h3>}
           <p className={s.price}>${why.price}</p>
           <p>{why.sentence}</p>
         </>
@@ -218,6 +222,9 @@ function Browse() {
           <div className={s.grid} style={{ marginTop: 20 }}>
             {products.map((p) => (
               <article key={p.id}>
+                {p.media?.[0] && (
+                  <img className={s.cardImg} src={p.media[0].url} alt="" loading="lazy" />
+                )}
                 <p className={s.small}>{p.id}</p>
                 <h2>{p.title}</h2>
                 <p>{p.description.plain || "Available from our store."}</p>

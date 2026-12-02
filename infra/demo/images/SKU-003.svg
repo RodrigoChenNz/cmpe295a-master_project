@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="360" viewBox="0 0 480 360" role="img" aria-label="Free-Range Eggs 12pk">
+  <defs>
+    <linearGradient id="wash" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#eaf3fb"/>
+      <stop offset="1" stop-color="#cfe3f5"/>
+    </linearGradient>
+  </defs>
+  <rect width="480" height="360" rx="18" fill="url(#wash)"/>
+  <circle cx="240" cy="150" r="96" fill="#ffffff" fill-opacity="0.55"/>
+  <text x="240" y="186" text-anchor="middle" font-size="112"
+        font-family="Segoe UI Emoji, Apple Color Emoji, Noto Color Emoji, sans-serif">🥚</text>
+  <text x="28" y="40" font-size="13" letter-spacing="1.5" fill="#1f4e79" fill-opacity="0.7"
+        font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-weight="600">DAIRY</text>
+  <text x="28" y="318" font-size="24" fill="#1f4e79"
+        font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-weight="600">Free-Range Eggs 12pk</text>
+  <text x="28" y="340" font-size="12" fill="#1f4e79" fill-opacity="0.6"
+        font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif">SKU-003 · demo illustration</text>
+</svg>

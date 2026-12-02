@@ -25,6 +25,12 @@ class Lookup(Model):
     ids: list[str] = Field(min_length=1, max_length=100)
 
 
+def absolute(base, url):
+    """Pictures are stored as the path the API serves them at; outside agents
+    need a URL they can fetch."""
+    return base + url if url.startswith("/") else url
+
+
 def product(row, base):
     amount = minor(row["online_price"] or row["shelf_price"])
     price = {"amount": amount, "currency": "USD"}
@@ -37,7 +43,7 @@ def product(row, base):
         if row["category"]
         else [],
         "price_range": {"min": price, "max": price},
-        "media": [{"type": "image", "url": url} for url in row["images"]],
+        "media": [{"type": "image", "url": absolute(base, url)} for url in row["images"]],
         "variants": [
             {
                 "id": row["product_id"],
@@ -188,7 +194,7 @@ async def _why(pid: str):
     """The public explanation of a price: who approved it, when, and when the price
     came from the agent, the signed contribution of every pricing factor."""
     row = await db.fetchrow(
-        """SELECT h.*,p.online_price,p.name FROM price_history h JOIN products p USING(product_id)
+        """SELECT h.*,p.online_price,p.name,p.images FROM price_history h JOIN products p USING(product_id)
         WHERE product_id=$1 AND p.online AND p.archived_at IS NULL ORDER BY h.id DESC LIMIT 1""",
         pid,
     )
@@ -197,6 +203,7 @@ async def _why(pid: str):
     out = {
         "product_id": pid,
         "name": row["name"],
+        "images": list(row["images"]),
         "price": str(row["online_price"] or row["price"]),
         "changed_at": row["ts"].isoformat(),
         "reason_tag": row["reason_tag"],

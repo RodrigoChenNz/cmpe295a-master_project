@@ -137,3 +137,16 @@ def test_shopper_summarises_a_checkout_and_an_offer():
     }
     view = Store._offer(offer)
     assert view["counter"][0]["unit_price"] == "$3.15" and view["note_from_store"] == "Counter."
+
+
+def test_product_tiles_match_the_generator_and_the_reset_finds_them():
+    spec = importlib.util.spec_from_file_location("product_art", ROOT / "tools" / "product_art.py")
+    art = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(art)
+    assert art.main(["--check"]) == 0, "run python tools/product_art.py and commit infra/demo/images"
+
+    from app.commerce import demo
+
+    assert demo.images_dir() == ROOT / "infra" / "demo" / "images"
+    assert demo.picture("SKU-001") == "/static/products/SKU-001.svg"
+    assert demo.picture("SKU-999") is None

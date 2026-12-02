@@ -18,7 +18,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { api } from '../lib/api';
+import { api, mediaUrl } from '../lib/api';
 import { int, money, plural, isManagerRole } from '../lib/format';
 import { useDebounced, useResource } from '../lib/useStream';
 import { usePageChrome, useShell, useStreamEvents } from '../components/AppShell';
@@ -1039,7 +1039,7 @@ function Photo({ product, size }: { product: Product; size: number }) {
     <img
       className={s.photo}
       style={style}
-      src={product.image_url}
+      src={mediaUrl(product.image_url)}
       alt=""
       loading="lazy"
       onError={() => setFailed(true)}

@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="360" viewBox="0 0 480 360" role="img" aria-label="Robot Vacuum R30">
+  <defs>
+    <linearGradient id="wash" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#eeeef3"/>
+      <stop offset="1" stop-color="#d6d6e2"/>
+    </linearGradient>
+  </defs>
+  <rect width="480" height="360" rx="18" fill="url(#wash)"/>
+  <circle cx="240" cy="150" r="96" fill="#ffffff" fill-opacity="0.55"/>
+  <text x="240" y="186" text-anchor="middle" font-size="112"
+        font-family="Segoe UI Emoji, Apple Color Emoji, Noto Color Emoji, sans-serif">🤖</text>
+  <text x="28" y="40" font-size="13" letter-spacing="1.5" fill="#2b2b45" fill-opacity="0.7"
+        font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-weight="600">ELECTRONICS</text>
+  <text x="28" y="318" font-size="24" fill="#2b2b45"
+        font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-weight="600">Robot Vacuum R30</text>
+  <text x="28" y="340" font-size="12" fill="#2b2b45" fill-opacity="0.6"
+        font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif">SKU-019 · demo illustration</text>
+</svg>

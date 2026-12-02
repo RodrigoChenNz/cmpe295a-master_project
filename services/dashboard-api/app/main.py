@@ -16,6 +16,7 @@ from fastapi import FastAPI, Request
 from pydantic import ValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from . import auth, bus, cache, db, ingest, metrics, migrations, outbox
 from .config import settings
@@ -176,6 +177,15 @@ app = FastAPI(
 app.add_middleware(UCPMiddleware)
 app.middleware("http")(metrics.middleware)
 app.add_route("/metrics", metrics.scrape, methods=["GET"])
+# The demo catalogue's pictures, committed under infra/demo/images. Product rows
+# store the served path (/static/products/SKU-001.svg); the storefront makes it
+# absolute for outside agents and the console prefixes the API's origin.
+if commerce_demo.images_dir().is_dir():
+    app.mount(
+        "/static/products",
+        StaticFiles(directory=str(commerce_demo.images_dir())),
+        name="product_images",
+    )
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origin_list,

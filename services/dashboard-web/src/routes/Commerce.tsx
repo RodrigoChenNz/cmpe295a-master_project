@@ -8,6 +8,7 @@ import {
 } from "react";
 import { NavLink, useParams, useSearchParams } from "react-router-dom";
 import { usePageChrome, useShell } from "../components/AppShell";
+import { mediaUrl } from "../lib/api";
 import {
   get,
   mutate,
@@ -38,6 +39,13 @@ import s from "./Commerce.module.css";
 const ProductsContext = createContext<Map<string, Product>>(new Map());
 function useProductLookup() {
   return useContext(ProductsContext);
+}
+/** The product's picture, when one is committed for it; nothing otherwise. */
+function Thumb({ id }: { id: string }) {
+  const p = useProductLookup().get(id);
+  const url = p?.images[0];
+  if (!url) return null;
+  return <img className={s.thumb} src={mediaUrl(url)} alt="" loading="lazy" />;
 }
 function ProductName({ id, sku = true }: { id: string; sku?: boolean }) {
   const p = useProductLookup().get(id);
@@ -207,6 +215,7 @@ function DecisionRow({
         <span>{d.status}</span>
       </div>
       <p className={s.small}>
+        {d.subject.product_id && <Thumb id={d.subject.product_id} />}
         {Object.entries(d.subject).map(([key, value], i) => (
           <span key={key}>
             {i > 0 && " · "}
@@ -520,6 +529,7 @@ function Orders({ editor }: { editor: boolean }) {
               return (
                 <tr key={l.id}>
                   <td>
+                    <Thumb id={l.id} />
                     {l.item.title}
                     <br />
                     {usd(l.item.price)} per unit

@@ -15,6 +15,10 @@ import type {
 
 const BASE = (import.meta.env.VITE_API_URL ?? 'http://localhost:8000').replace(/\/$/, '');
 
+/** Product pictures are stored as the path the API serves them at
+ *  (/static/products/SKU-001.svg); an <img> in the console needs the API's origin. */
+export const mediaUrl = (url: string) => (url.startsWith('/') ? BASE + url : url);
+
 /** Thrown for any non-2xx. Carries the status so callers can tell "someone
  *  else already decided this" (409) from "you are not signed in" (401) from
  *  "the service is down" without string-matching a message. */

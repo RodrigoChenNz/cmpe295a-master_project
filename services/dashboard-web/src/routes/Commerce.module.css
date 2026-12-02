@@ -184,6 +184,24 @@
   color: #63746a;
   word-break: break-word;
 }
+/* Product pictures: a small one beside a name in a table or card, a wide one on
+   a storefront card. Committed under infra/demo/images, served by the API. */
+.thumb {
+  width: 44px;
+  height: 33px;
+  object-fit: cover;
+  border-radius: 6px;
+  vertical-align: middle;
+  margin-right: 8px;
+}
+.cardImg {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  border-radius: 10px;
+  margin-bottom: 12px;
+}
 /* The SKU after a product name: there for the record, quiet on the page. */
 .sku {
   margin-left: 6px;

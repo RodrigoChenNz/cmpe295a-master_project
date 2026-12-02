@@ -69,6 +69,28 @@ def baseline_path() -> Path:
     return next((p for p in candidates if p.exists()), candidates[0])
 
 
+def images_dir() -> Path:
+    """The committed product pictures (infra/demo/images, /srv/demo/images in the
+    container). The API serves the folder at /static/products."""
+    candidates = [Path("/srv/demo/images")] + [
+        parent / "infra/demo/images" for parent in Path(__file__).resolve().parents
+    ]
+    return next((p for p in candidates if p.is_dir()), candidates[0])
+
+
+PICTURE_TYPES = ("jpg", "jpeg", "png", "webp", "svg")
+
+
+def picture(pid: str) -> str | None:
+    """The served path of a product's picture, or None when nothing is committed
+    for it. A photograph (jpg/png/webp) wins over the generated SVG tile."""
+    folder = images_dir()
+    for ext in PICTURE_TYPES:
+        if (folder / f"{pid}.{ext}").is_file():
+            return f"/static/products/{pid}.{ext}"
+    return None
+
+
 def baseline() -> dict:
     path = baseline_path()
     if not path.exists():
@@ -149,13 +171,16 @@ async def reset(user: Manager):
             row = await conn.fetchrow("SELECT * FROM products WHERE product_id=$1", pid)
             if not row or row["archived_at"]:
                 continue
+            image = picture(pid)
             await conn.execute(
                 """UPDATE products SET stock_on_hand=$2,online=true,description=$3,online_price=NULL,
-                   images='{}',supplier_id=$4 WHERE product_id=$1""",
+                   images=$5,image_url=$6,supplier_id=$4 WHERE product_id=$1""",
                 pid,
                 spec["stock"],
                 spec["description"],
                 supplier_id,
+                [image] if image else [],
+                image,
             )
             await conn.execute(
                 """INSERT INTO supplier_items(supplier_id,product_id,title,unit_cost) VALUES($1,$2,$3,$4)
