@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useState,
+  type ReactNode,
+} from "react";
 import { NavLink, useParams, useSearchParams } from "react-router-dom";
 import { usePageChrome, useShell } from "../components/AppShell";
 import {
@@ -24,6 +31,24 @@ import {
   type Supplier,
 } from "../lib/commerce";
 import s from "./Commerce.module.css";
+
+/** Every product the store sells, by id, loaded once for the whole Commerce
+ *  page. Records and database transactions carry the id (SKU-001); people read
+ *  the name, so any view that only has an id looks the name up here. */
+const ProductsContext = createContext<Map<string, Product>>(new Map());
+function useProductLookup() {
+  return useContext(ProductsContext);
+}
+function ProductName({ id, sku = true }: { id: string; sku?: boolean }) {
+  const p = useProductLookup().get(id);
+  if (!p) return <>{id}</>;
+  return (
+    <>
+      {p.name}
+      {sku && <span className={s.sku}>{id}</span>}
+    </>
+  );
+}
 
 function useData<T>(url: string) {
   const [data, setData] = useState<T | null>(null);
@@ -181,7 +206,14 @@ function DecisionRow({
         <strong>{d.kind.replace("_", " ").toUpperCase()}</strong>
         <span>{d.status}</span>
       </div>
-      <p className={s.small}>{Object.values(d.subject).join(" · ")}</p>
+      <p className={s.small}>
+        {Object.entries(d.subject).map(([key, value], i) => (
+          <span key={key}>
+            {i > 0 && " · "}
+            {key === "product_id" ? <ProductName id={value} /> : value}
+          </span>
+        ))}
+      </p>
       <h3>{d.explanation?.summary || "No explanation received yet."}</h3>
       {d.kind === "price" ? (
         <p>
@@ -196,15 +228,17 @@ function DecisionRow({
               quantity: number;
               unit_cost: string;
             }[]
-          )
-            .map(
-              (l) => `${l.product_id}: ${l.quantity} units at $${l.unit_cost}`,
-            )
-            .join(" · ")}
+          ).map((l, i) => (
+            <span key={l.product_id}>
+              {i > 0 && " · "}
+              <ProductName id={l.product_id} />: {l.quantity} units at $
+              {l.unit_cost}
+            </span>
+          ))}
         </p>
       ) : d.kind === "listing" ? (
         <p>
-          {String(p.action)} · {String(p.product_id)}
+          {String(p.action)} · <ProductName id={String(p.product_id)} />
         </p>
       ) : (
         <p>
@@ -214,12 +248,13 @@ function DecisionRow({
               quantity: number;
               unit_price: { amount: number };
             }[]
-          )
-            .map(
-              (l) =>
-                `${l.id}: ${l.quantity} units at ${usd(l.unit_price.amount)}`,
-            )
-            .join(" · ")}
+          ).map((l, i) => (
+            <span key={l.id}>
+              {i > 0 && " · "}
+              <ProductName id={l.id} />: {l.quantity} units at{" "}
+              {usd(l.unit_price.amount)}
+            </span>
+          ))}
         </p>
       )}
       {d.explanation?.factors?.map((f, i) => (
@@ -634,7 +669,9 @@ function Procurement({
                 {products.data?.rows
                   .filter((p) => p.supplier_id === sid)
                   .map((p) => (
-                    <option key={p.product_id}>{p.product_id}</option>
+                    <option key={p.product_id} value={p.product_id}>
+                      {p.name} ({p.product_id})
+                    </option>
                   ))}
               </select>
             </label>
@@ -688,7 +725,9 @@ function Procurement({
           >
             {po.lines.map((l) => (
               <tr key={l.product_id}>
-                <td>{l.product_id}</td>
+                <td>
+                  <ProductName id={l.product_id} />
+                </td>
                 <td>{l.quantity}</td>
                 <td>{l.received}</td>
                 <td>${l.unit_cost}</td>
@@ -854,7 +893,9 @@ function Inventory({ editor }: { editor: boolean }) {
         {data?.rows.map((m) => (
           <tr key={m.movement_id}>
             <td>{when(m.created_at)}</td>
-            <td>{m.product_id}</td>
+            <td>
+              <ProductName id={m.product_id} />
+            </td>
             <td>{m.type}</td>
             <td>{m.quantity}</td>
             <td>{m.note}</td>
@@ -947,7 +988,7 @@ function Accounting() {
             <tr key={l.entry_id}>
               <td>{when(l.created_at)}</td>
               <td>{l.type}</td>
-              <td>{l.product_id || "—"}</td>
+              <td>{l.product_id ? <ProductName id={l.product_id} /> : "—"}</td>
               <td>${l.amount}</td>
               <td>{l.memo}</td>
             </tr>
@@ -979,7 +1020,9 @@ function MarketResearch() {
       >
         {data?.rows.map((m) => (
           <tr key={m.product_id}>
-            <td>{m.product_id}</td>
+            <td>
+              <ProductName id={m.product_id} />
+            </td>
             <td>${m.competitor_min}</td>
             <td>${m.competitor_median}</td>
             <td>{m.observations}</td>
@@ -1694,7 +1737,12 @@ export function Commerce() {
   const manager = ["manager", "superadmin"].includes(user.role);
   const editor = manager || user.role === "staff";
   usePageChrome({ title: titles[section] || "Commerce" });
+  const catalogue = useData<{ rows: Product[] }>("/api/commerce/products");
+  const lookup = new Map(
+    (catalogue.data?.rows ?? []).map((p) => [p.product_id, p] as const),
+  );
   return (
+    <ProductsContext.Provider value={lookup}>
     <div className={s.page}>
       <nav className={s.tabs}>
         {Object.entries(titles)
@@ -1731,5 +1779,6 @@ export function Commerce() {
         <Overview manager={manager} />
       )}
     </div>
+    </ProductsContext.Provider>
   );
 }

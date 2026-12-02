@@ -184,6 +184,13 @@
   color: #63746a;
   word-break: break-word;
 }
+/* The SKU after a product name: there for the record, quiet on the page. */
+.sku {
+  margin-left: 6px;
+  font-size: 11px;
+  color: #63746a;
+  font-variant-numeric: tabular-nums;
+}
 @media (max-width: 850px) {
   .split {
     grid-template-columns: 1fr;
