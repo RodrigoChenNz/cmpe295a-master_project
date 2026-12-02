@@ -215,6 +215,11 @@ def main(argv=None):
     from dotenv import load_dotenv
 
     load_dotenv()
+    if not os.getenv("ANTHROPIC_API_KEY"):
+        sys.exit(
+            "ANTHROPIC_API_KEY is not set. Put it in .env at the repo root (see .env.example), "
+            "or pass -e ANTHROPIC_API_KEY to docker run."
+        )
     # Windows consoles often default to cp1252; Claude's replies use wider punctuation.
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):

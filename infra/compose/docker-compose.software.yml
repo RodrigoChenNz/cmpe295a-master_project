@@ -45,6 +45,22 @@ services:
     depends_on:
       postgres: {condition: service_healthy}
     restart: unless-stopped
+  # The Claude shopper, started on demand: `python tools/dev.py shopper` or
+  # `docker compose ... run --rm shopper`. A profile keeps it out of `up`.
+  shopper:
+    build:
+      context: ../..
+      dockerfile: agents/shopper/Dockerfile
+    profiles: ["shopper"]
+    stdin_open: true
+    tty: true
+    environment:
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      SHELFIQ_STORE_URL: ${SHOPPER_STORE_URL:-http://dashboard-api:8000}
+      COMPETITORS_URL: ${SHOPPER_COMPETITORS_URL:-http://competitors:8100}
+      SHOPPER_MODEL: ${SHOPPER_MODEL:-claude-opus-5-5}
+    depends_on:
+      dashboard-api: {condition: service_healthy}
   simulator:
     build: &worker-build
       context: ../..

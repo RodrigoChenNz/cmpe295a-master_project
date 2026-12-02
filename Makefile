@@ -19,7 +19,7 @@ endif
 COMPOSE_ALL := $(BASE) $(DEMO_FILE)
 
 .DEFAULT_GOAL := help
-.PHONY: help up demo fresh fresh-demo down restart logs ps nuke psql tap smoke fake validate seed env lora reset-labels demo-reset software-lan software-observe shopper
+.PHONY: help up demo fresh fresh-demo down restart logs ps nuke psql tap smoke fake validate seed env lora reset-labels demo-reset software-lan software-observe shopper shopper-docker
 
 help: ## Show this help
 	@grep -hE '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) | awk -F':.*?## ' '{printf "  \033[36m%-10s\033[0m %s\n", $$1, $$2}'
@@ -161,6 +161,9 @@ software-observe: env ## The software stack plus Prometheus and Grafana (http://
 
 shopper: ## Talk to the store through the Claude shopper agent (needs ANTHROPIC_API_KEY in .env)
 	$(PYTHON) -m agents.shopper
+
+shopper-docker: ## The same shopper in its own container on the stack's network
+	$(PYTHON) tools/dev.py shopper
 
 commerce-keys: ## Configure a private signing key for the local order notification receiver
 	$(PYTHON) tools/setup_commerce.py

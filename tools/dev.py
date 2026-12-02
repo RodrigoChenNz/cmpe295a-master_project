@@ -12,6 +12,7 @@ are long. This script is the same set of commands with nothing else to install:
     python tools/dev.py fresh         # stop, delete the software database, start again from the seed
     python tools/dev.py ps | logs [service] | psql
     python tools/dev.py check         # readiness checks: pipeline round trip and the commerce flow
+    python tools/dev.py shopper [question]   # the Claude shopper agent in its own container
 
 Flags combine: `up --lan --observe`. Every command runs from the repo root and
 reads .env there; `up` creates .env from .env.example on first use.
@@ -100,6 +101,12 @@ def reset(args):
     subprocess.run(cmd, cwd=ROOT, check=True)
 
 
+def shopper(args):
+    """The shopper agent in a container on the stack's network. With a question it
+    answers once and exits; without one it opens the chat."""
+    compose(args, "run", "--rm", "--build", "shopper", *args.question, check=False)
+
+
 def check(args):
     env = {**os.environ, "PYTHONPATH": os.pathsep.join([".", "tools", "services/dashboard-api"])}
     for script in ("tools/ready.py", "tools/commerce_ready.py"):
@@ -124,6 +131,9 @@ def main():
     p.add_argument("--run", action="store_true", help="start a nightly run after the reset")
     p.set_defaults(fn=reset)
     sub.add_parser("check").set_defaults(fn=check)
+    p = sub.add_parser("shopper")
+    p.add_argument("question", nargs="*", help="ask once and exit; omit for a conversation")
+    p.set_defaults(fn=shopper)
     args = parser.parse_args()
     try:
         args.fn(args)
