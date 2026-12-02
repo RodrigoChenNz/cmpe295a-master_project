@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { NavLink, useParams } from "react-router-dom";
+import { NavLink, useParams, useSearchParams } from "react-router-dom";
 import { usePageChrome, useShell } from "../components/AppShell";
 import {
   get,
@@ -299,7 +299,9 @@ function DecisionRow({
   );
 }
 function Decisions({ manager }: { manager: boolean }) {
-  const [kind, setKind] = useState("");
+  // The bell links straight to one kind (?kind=price); the filter starts there.
+  const [params] = useSearchParams();
+  const [kind, setKind] = useState(params.get("kind") || "");
   const [status, setStatus] = useState("pending");
   const [page, setPage] = useState(1);
   const { data, error, load } = useData<Page<Decision>>(

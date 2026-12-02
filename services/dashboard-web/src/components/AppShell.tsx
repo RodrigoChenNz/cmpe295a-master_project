@@ -566,6 +566,14 @@ function AlertBell({ meta }: { meta: Meta | null }) {
 
   const counts = meta?.counts;
   const alerts = [
+    counts?.pending
+      ? {
+          tone: 'wait' as const,
+          title: `${counts.pending} price ${plural(counts.pending, 'suggestion')} waiting in the inbox`,
+          detail: 'The shelf keeps its current price if one lapses undecided.',
+          to: '/commerce/decisions?kind=price',
+        }
+      : null,
     counts?.decisions_pending
       ? {
           tone: 'wait' as const,
@@ -582,20 +590,20 @@ function AlertBell({ meta }: { meta: Meta | null }) {
           to: '/commerce/offers',
         }
       : null,
+    counts?.orders_open
+      ? {
+          tone: 'wait' as const,
+          title: `${counts.orders_open} ${plural(counts.orders_open, 'order')} to fulfil`,
+          detail: 'Units a buyer has paid for that are not shipped or canceled yet.',
+          to: '/commerce/orders',
+        }
+      : null,
     counts?.orders_24h
       ? {
           tone: 'ok' as const,
           title: `${counts.orders_24h} ${plural(counts.orders_24h, 'order')} in the last 24 hours`,
           detail: `${usd(Math.round((counts.sales_24h ?? 0) * 100))} of merchandise sold, net of refunds.`,
           to: '/commerce/orders',
-        }
-      : null,
-    counts?.pending
-      ? {
-          tone: 'wait' as const,
-          title: `${counts.pending} ${plural(counts.pending, 'suggestion')} waiting`,
-          detail: 'The shelf keeps its current price if one lapses undecided.',
-          to: '/suggestions',
         }
       : null,
     counts?.labels_failed
@@ -624,11 +632,16 @@ function AlertBell({ meta }: { meta: Meta | null }) {
       : null,
   ].filter((a): a is NonNullable<typeof a> => a !== null);
 
+  // Everything the owner has to act on: the whole inbox, offers held open by a
+  // buyer, orders waiting to ship, and shelves in trouble. New orders and offers
+  // arrive over the event stream, which reloads meta, so the number moves live.
   const urgent =
     (counts?.labels_failed ?? 0) +
     (counts?.out_of_stock ?? 0) +
+    (counts?.pending ?? 0) +
     (counts?.decisions_pending ?? 0) +
-    (counts?.offers_pending ?? 0);
+    (counts?.offers_pending ?? 0) +
+    (counts?.orders_open ?? 0);
 
   return (
     <span className={s.bellWrap} ref={ref}>

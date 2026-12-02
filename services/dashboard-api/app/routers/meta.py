@@ -49,6 +49,8 @@ async def meta(
                AND expires_at > now())                                      AS offers_pending,
              (SELECT count(*) FROM orders
                WHERE created_at > now() - interval '24 hours')              AS orders_24h,
+             (SELECT count(*) FROM orders
+               WHERE status IN ('processing', 'partial'))                   AS orders_open,
              (SELECT coalesce(sum(amount), 0) FROM ledger_entries
                WHERE account = 'merchandise' AND type IN ('sale', 'refund')
                AND created_at > now() - interval '24 hours')::float        AS sales_24h"""

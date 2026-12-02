@@ -91,6 +91,8 @@ export interface Meta {
     decisions_pending: number;
     offers_pending: number;
     orders_24h: number;
+    /** Orders with units still to ship or cancel. */
+    orders_open: number;
     sales_24h: number;
   };
   broker: BrokerState;
