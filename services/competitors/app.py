@@ -8,6 +8,8 @@ competitor price. Nothing here is a real retailer; the storefront says so.
     GET  /prices?skus=SKU-001,SKU-002     every store's price for those SKUs
     GET  /{store}/.well-known/ucp         a minimal, clearly labelled mock profile
     POST /{store}/catalog/search          {"query": "milk"} -> products, UCP shape
+    GET  /{store}                         the store's page: name, links, today's catalogue size
+    GET  /{store}/catalog                 every product with today's price
     GET  /{store}/catalog/{sku}           one product
 """
 
@@ -171,6 +173,34 @@ def store_or_404(store):
     if store not in STORES:
         raise HTTPException(404, "Unknown store.")
     return STORES[store]
+
+
+@app.get("/{store}")
+async def store_page(store: str):
+    """Where the store's URL lands: what it is and where its catalogue and
+    UCP profile are, so a link from the console or the shopper never dead-ends."""
+    cfg = store_or_404(store)
+    count = await pool.fetchval("SELECT count(*) FROM products WHERE archived_at IS NULL")
+    base = f"{base_url()}/{store}"
+    return {
+        "id": store,
+        "name": cfg["name"],
+        "tagline": cfg["tagline"],
+        "mock": True,
+        "day": today().isoformat(),
+        "products": count,
+        "catalog": base + "/catalog",
+        "ucp_profile": base + "/.well-known/ucp",
+        "search": {"method": "POST", "url": base + "/catalog/search", "body": {"query": "milk"}},
+    }
+
+
+@app.get("/{store}/catalog")
+async def catalog(store: str):
+    """Every product the store carries, priced for today."""
+    store_or_404(store)
+    rows = await pool.fetch(QUERY + " ORDER BY product_id")
+    return {"store": STORES[store]["name"], "mock": True, "day": today().isoformat(), "products": [product(store, r) for r in rows]}
 
 
 @app.get("/{store}/.well-known/ucp")
