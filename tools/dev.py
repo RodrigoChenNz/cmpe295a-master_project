@@ -72,6 +72,23 @@ def up(args):
 
         host = dotenv_values(ROOT / ".env")["LAN_HOST"]
         print(f"On the booth Wi-Fi: console http://{host}:5173, store http://{host}:8000, competitors http://{host}:8100")
+        if os.name == "nt":
+            # Docker Desktop binds published ports on every interface through its
+            # backend process; visitors get "site unreachable" when it is not there
+            # (stack stopped with Docker Desktop, or the firewall prompt was declined).
+            if windows_listens_on(8000):
+                print("Windows is listening on 0.0.0.0:8000 for Docker; other devices on the Wi-Fi can reach the store.")
+            else:
+                print("WARNING: nothing on Windows listens on 0.0.0.0:8000, so other devices cannot reach the store.")
+                print("Check `python tools/dev.py ps`, that Docker Desktop is running, and allow com.docker.backend in the firewall.")
+
+
+def windows_listens_on(port):
+    """True when a Windows process has the port open on all interfaces, which is how
+    Docker Desktop publishes container ports to the network (netstat shows its
+    backend on 0.0.0.0:port; the 127.0.0.1 entry next to it is WSL's own relay)."""
+    out = subprocess.run(["netstat", "-ano", "-p", "tcp"], capture_output=True, text=True).stdout
+    return any(f"0.0.0.0:{port} " in line and "LISTENING" in line for line in out.splitlines())
 
 
 def down(args):

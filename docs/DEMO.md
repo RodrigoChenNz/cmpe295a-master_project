@@ -116,7 +116,8 @@ buyer token and a fresh $500 wallet, so visitors never see each other's carts.
 | Symptom | Do |
 |---|---|
 | Console blank after an edit | The dev server polls the bind mount once a second; wait, or `docker restart rp-web`. |
-| Shopper says it cannot reach the store | Check `SHELFIQ_STORE_URL`, and that the laptop started with `--lan`. Firewalls on Windows prompt once for Docker; allow it. |
+| Visitor's device says the site is unreachable | In this order: `python tools/dev.py ps` shows every container Up (Docker Desktop stops them all when it quits or the laptop reboots; run `up --lan` again); both devices are on the same Wi-Fi or hotspot; `LAN_HOST` in `.env` equals this laptop's current address (`ipconfig`, it changes per network); `up --lan` printed "Windows is listening on 0.0.0.0:8000". Test from the phone's browser first: `http://<LAN_HOST>:8000/health`. |
+| Shopper says it cannot reach the store | Check `SHELFIQ_STORE_URL` and `COMPETITORS_URL`, and that the laptop started with `--lan`. Firewalls on Windows prompt once for Docker; allow it. |
 | Shopper reports a 429 | The storefront allows 180 requests a minute per address. Wait a minute. |
 | Record event says the quantity exceeds what is left | Read the line's shipped/canceled columns: cancel covers unshipped units, return covers shipped ones. The form caps the number for you. |
 | Product pictures missing | `python tools/product_art.py` regenerates `infra/demo/images`; the reset re-links them. A real photo named `SKU-001.jpg` in that folder wins over the tile. |
