@@ -3,6 +3,7 @@
 #
 #   tools/cloud/azure.sh create     # resource group + Ubuntu VM + DNS name, ports 22/80/443/1883
 #   tools/cloud/azure.sh deploy     # install Docker, ship this checkout, write .env once, build, start, reset + nightly run
+#   tools/cloud/azure.sh reset [--run]   # hosted store back to its baseline (then one nightly run), from the laptop
 #   tools/cloud/azure.sh status     # power state, address, container list
 #   tools/cloud/azure.sh logs [svc] # follow compose logs on the VM
 #   tools/cloud/azure.sh ssh        # a shell on the VM
@@ -118,6 +119,7 @@ case "${1:-}" in
   deploy)  deploy ;;
   status)  status ;;
   logs)    remote "cd ~/shelfiq/app && sudo docker compose --env-file .env $COMPOSE_FILES logs -f --tail=100 ${2:-}" ;;
+  reset)   remote "cd ~/shelfiq/app && python3 tools/demo_reset.py --api https://$(fqdn) ${2:-}" ;;
   ssh)     shift; remote "$@" ;;   # no arguments: a shell on the VM; with: run that command there
   stop)    az vm deallocate -g "$RG" -n "$VM" -o none && echo "deallocated: no compute charges until start" ;;
   start)   az vm start -g "$RG" -n "$VM" -o none && echo "running: https://$(fqdn)" ;;

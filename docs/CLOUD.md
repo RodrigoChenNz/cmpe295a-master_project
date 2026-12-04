@@ -18,6 +18,7 @@ tools/cloud/azure.sh create     # once: resource group, VM, DNS name, ports 22/8
 tools/cloud/azure.sh deploy     # ship the committed checkout, build, start, reset + nightly run
 tools/cloud/azure.sh status     # power state, address, containers
 tools/cloud/azure.sh logs api   # follow a service's logs
+tools/cloud/azure.sh reset --run   # store back to its baseline + one nightly run (no sign-in needed)
 tools/cloud/azure.sh stop       # between demos: deallocate, keep data, stop paying
 tools/cloud/azure.sh start      # power on again; the stack restarts by itself
 tools/cloud/azure.sh destroy    # delete the resource group
@@ -67,6 +68,18 @@ MQTT_PASSWORD = "..."    # tools/cloud/azure.sh ssh 'grep MQTT_SHELF ~/shelfiq/.
 A price approved in the hosted console, or **Resend current price** on a label,
 reaches the LCD within a second. A VM created before 2026-12-03 needs the port
 opened once: `az vm open-port -g shelfiq-demo -n shelfiq-vm --port 1883 --priority 1020`.
+
+## Resetting the hosted store
+
+Three ways, all the same `POST /api/demo/reset`: the **Reset demo** button on
+the console's Commerce overview (signed in), `tools/cloud/azure.sh reset --run`
+from the laptop (it runs the reset tool on the VM, so no password is needed
+here), or `python tools/demo_reset.py --api https://<host> --run` with the VM's
+admin password in the local `.env`. The reset restores the 26 products and
+their baseline prices, clears orders, offers, decisions, runs and wallets, and
+republishes every price to the labels, so a connected LCD shows the baseline
+within a second. `--run` then starts one nightly review so the inbox holds
+fresh proposals.
 
 ## Updating
 
