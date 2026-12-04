@@ -124,6 +124,7 @@ buyer token and a fresh $500 wallet, so visitors never see each other's carts.
 | No reorder suggestions after a run | Open purchase orders exclude a product. Reset the demo. |
 | Nightly run fails at forecast_sync or pricing | The workers take a minute after start to publish. Run again. |
 | Grafana shows no data | `--observe` was not passed, or Prometheus is still starting; check <http://localhost:9090/targets>. |
+| Approve answers "Already superseded" | The agent proposed a different price for that product a moment ago; the card refreshes with the new one. Approve that. Identical re-proposals no longer replace the card. |
 
 ## 5. What is simulated
 

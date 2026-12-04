@@ -98,6 +98,7 @@ async def _proposal(p):
                 if expires <= now
                 else ("superseded" if latest and created <= latest else "pending")
             )
+            duplicate_of = None
             if status == "pending" and not await conn.fetchval(
                 "SELECT EXISTS(SELECT 1 FROM agent_price_jobs WHERE decision_id=$1)",
                 decision_id,
@@ -108,6 +109,29 @@ async def _proposal(p):
                     product_id,
                 ):
                     status = "superseded"
+                else:
+                    # The live worker proposes again every few seconds. When nothing has
+                    # changed (same prices, same reason, same policy) the card a manager
+                    # is reading keeps its id and simply lives on until this newcomer
+                    # would have expired; the newcomer is filed as superseded by it.
+                    # Otherwise every Approve raced a fifteen-second clock.
+                    twin = await conn.fetchrow(
+                        """SELECT decision_id FROM proposals WHERE product_id=$1 AND status='pending'
+                        AND expires_at>now() AND proposed_price=$2 AND current_price=$3
+                        AND reason_tag=$4 AND agent_version=$5 ORDER BY ts DESC LIMIT 1""",
+                        product_id,
+                        Decimal(str(p["proposed_price"])),
+                        Decimal(str(p["current_price"])),
+                        p["reason_tag"],
+                        p["agent_version"],
+                    )
+                    if twin:
+                        await conn.execute(
+                            "UPDATE proposals SET expires_at=GREATEST(expires_at,$2) WHERE decision_id=$1",
+                            twin["decision_id"],
+                            expires,
+                        )
+                        status, duplicate_of = "superseded", twin["decision_id"]
             if status == "pending":
                 previous = await conn.fetch(
                     """UPDATE proposals SET status='superseded',decided_at=now(),decided_by='system'
@@ -140,7 +164,7 @@ async def _proposal(p):
                 product_id,
                 decision_id,
                 p["agent_version"],
-                {"status": status},
+                {"status": status, "duplicate_of": str(duplicate_of)} if duplicate_of else {"status": status},
             )
             pending = await conn.fetchval(
                 "DELETE FROM pending_explanations WHERE decision_id=$1 RETURNING payload",

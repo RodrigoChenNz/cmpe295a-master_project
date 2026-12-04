@@ -231,6 +231,7 @@ real payments or completed hardware reliability testing.
 | Forecast step fails | `python tools/dev.py logs simulator` and `logs forecaster`; wait for fresh observations. |
 | Pricing step fails | `python tools/dev.py logs pricing-agent`; the run fails if no proposals arrive within 90 seconds. |
 | Latest pricing policy says "Waiting for a pricing worker" | The pricing worker has not reported yet; start the stack fully and run a review. |
+| Approve answers "Already superseded" | The agent proposed a different price for that product a moment ago; the card refreshes with the new proposal, so approve that one. A "No change" proposal (current equals proposed) is approvable but changes nothing on the shelf: pick a product whose proposal differs. |
 | No pending price for the product | Check the Kind and Status filters, agent exclusion, auto-approval; run `python tools/dev.py reset --run` for a fresh baseline. |
 | Approval does not change the shelf | Price delivery is Immediate; the right product is paired; for the LCD, `config.py` points at the hosted broker and the hotspot is on; for e-ink, the bridge is connected. |
 | LCD shows "Waiting for price..." | Connected, but no retained price for its product yet: press **Resend current price** on the label page. |

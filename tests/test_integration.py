@@ -290,6 +290,32 @@ async def test_late_old_proposal_cannot_replace_newer_work(database):
     )
 
 
+async def test_identical_live_proposal_keeps_the_pending_card(database):
+    """The live worker re-proposes every few seconds; when the numbers and the reason
+    have not changed, the pending card keeps its id (so Approve still lands) and
+    lives on; a genuinely different proposal still supersedes it."""
+    first = proposal()
+    await submit(first)
+    twin = proposal(expires_at=(datetime.now(timezone.utc) + timedelta(minutes=10)).isoformat())
+    await submit(twin)
+    status = "SELECT status FROM proposals WHERE decision_id=$1"
+    assert await database.fetchval(status, first["decision_id"]) == "pending"
+    assert await database.fetchval(status, twin["decision_id"]) == "superseded"
+    kept_until = await database.fetchval(
+        "SELECT expires_at FROM proposals WHERE decision_id=$1", first["decision_id"]
+    )
+    assert kept_until >= datetime.now(timezone.utc) + timedelta(minutes=9)
+    assert await database.fetchval(
+        "SELECT detail->>'duplicate_of' FROM agent_audit_log WHERE decision_id=$1 AND event_type='proposal_received'",
+        twin["decision_id"],
+    ) == first["decision_id"]
+    changed = proposal(proposed_price=11.9)
+    await submit(changed)
+    assert await database.fetchval(status, first["decision_id"]) == "superseded"
+    assert await database.fetchval(status, changed["decision_id"]) == "pending"
+    assert (await decisions.decide(changed["decision_id"], actor="manager"))["status"] == "approved"
+
+
 async def test_expiry_is_checked_during_approval(database):
     p = proposal()
     await submit(p)
