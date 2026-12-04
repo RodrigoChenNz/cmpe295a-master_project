@@ -9,6 +9,14 @@ WIFI_PASSWORD = "your-wifi-password"
 MQTT_BROKER = "192.168.1.10"
 MQTT_PORT = 1883
 
+# Hosted store instead of a laptop (docs/CLOUD.md): any Wi-Fi or phone hotspot with
+# internet access will do, and the broker's public listener needs this login. It can
+# only read prices. The password is MQTT_SHELF_PASSWORD in ~/shelfiq/.env on the VM.
+# MQTT_BROKER = "shelfiq-sjsu.northcentralus.cloudapp.azure.com"
+# MQTT_PORT = 1883
+# MQTT_USER = "shelf"
+# MQTT_PASSWORD = "paste it here"
+
 # The contract topic: retail/price/{product_id}. "+" subscribes to every SKU.
 # When testing on a public broker, add a private-looking prefix so strangers
 # cannot send prices to your board, e.g. "hb295a-test/retail/price/+".

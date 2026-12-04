@@ -117,6 +117,18 @@ entry in `DISPLAYS` an `addr`.
 
 The ESP32 only joins **2.4 GHz** Wi-Fi.
 
+## Connecting to the hosted store
+
+The stack on Azure (`docs/CLOUD.md`) publishes its broker on port 1883 of
+`shelfiq-sjsu.northcentralus.cloudapp.azure.com`, behind a login that can only
+read prices. In `config.py` set `MQTT_BROKER` to that host, keep `MQTT_PORT = 1883`,
+and add `MQTT_USER = "shelf"` and `MQTT_PASSWORD` (the value of `MQTT_SHELF_PASSWORD`
+in `~/shelfiq/.env` on the VM: `tools/cloud/azure.sh ssh 'grep MQTT_SHELF ~/shelfiq/.env'`).
+The Wi-Fi can be any 2.4 GHz network with internet access, a phone hotspot included.
+A price approved or resent in the hosted console then reaches the LCD over the
+internet. Without `MQTT_USER` the firmware connects anonymously, as it does to the
+laptop's broker.
+
 ## Testing without the rest of the stack
 
 Publish a retained message to a broker the ESP32 can reach:
@@ -156,6 +168,7 @@ hardware and written down here yet.
 - **No acknowledgement yet.** Publishing to `retail/shelf/{label_id}` after a
   price is shown is an open decision (README, Open decisions). It needs all four
   approvals because it changes `contracts/`, so it is not implemented here.
-- **No TLS and no broker login.** Fine for a local broker, not for a public one.
+- **No TLS.** The hosted broker has a login and a read-only ACL for the labels, but the
+  password crosses the internet in clear text; fine for a demo, not for a store.
 - The Heltec E213 e-ink label is a separate part with its own toolchain and does
   not belong in this folder.

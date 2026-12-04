@@ -280,7 +280,10 @@ def on_message(topic, payload):
 
 def mqtt_connect():
     cid = "hb-" + ubinascii.hexlify(machine.unique_id()).decode()
-    c = MQTTClient(cid, config.MQTT_BROKER, port=config.MQTT_PORT, keepalive=30)
+    # A login is optional: the laptop's broker has none, the hosted one does.
+    c = MQTTClient(cid, config.MQTT_BROKER, port=config.MQTT_PORT, keepalive=30,
+                   user=getattr(config, "MQTT_USER", None),
+                   password=getattr(config, "MQTT_PASSWORD", None))
     c.set_callback(on_message)
     c.connect()
     c.subscribe(config.TOPIC, qos=1)
