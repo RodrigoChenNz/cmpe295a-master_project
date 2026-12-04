@@ -202,4 +202,4 @@ The feature branch includes a test storefront, unified approvals, nightly model 
 
 For a free temporary public storefront and a separate signed test-platform receiver, see [PUBLIC_DEMO.md](docs/PUBLIC_DEMO.md). Exact public-network and upstream SDK results, including limitations, are in [EXTERNAL_ACCEPTANCE.md](docs/EXTERNAL_ACCEPTANCE.md).
 
-For operating the AI agent and recording the approval-to-label demonstration, start with the [one-page quick-start](docs/AI_AGENT_QUICKSTART.md), then use the [full operator guide](docs/AI_AGENT_VIDEO_GUIDE.md) for setup and troubleshooting.
+For operating the store agent and the shopper agent on camera, start with the [one-page quick-start](docs/AI_AGENT_QUICKSTART.md), then the [full operator guide](docs/AI_AGENT_VIDEO_GUIDE.md) for setup, hardware and troubleshooting.
