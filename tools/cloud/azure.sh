@@ -91,8 +91,8 @@ PY"
   remote "cd ~/shelfiq/app && sudo docker compose --env-file .env $COMPOSE_FILES up -d --build --remove-orphans 2>&1 | tail -5"
   echo "== waiting for the API"
   remote 'for i in $(seq 1 60); do curl -sf http://127.0.0.1:8000/health >/dev/null && break; sleep 5; done; curl -sf http://127.0.0.1:8000/health | head -c 120; echo'
-  echo "== baseline reset + nightly run"
-  remote 'cd ~/shelfiq/app && sleep 20 && python3 tools/demo_reset.py --api http://127.0.0.1:8000 --run 2>&1 | tail -4'
+  echo "== baseline reset + nightly run (over HTTPS: the session cookie is Secure-only)"
+  remote "cd ~/shelfiq/app && sleep 20 && python3 tools/demo_reset.py --api https://$host --run 2>&1 | tail -4"
   echo
   echo "Store:   https://$host            (console sign-in: admin@admin.com, password in ~/shelfiq/.env on the VM)"
   echo "Buyers:  SHELFIQ_STORE_URL=https://$host  COMPETITORS_URL=https://$host/competitors"

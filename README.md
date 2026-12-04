@@ -34,7 +34,8 @@ One command brings up the whole store on a laptop (`python tools/dev.py up`, or 
   worker pool for shelf messages, Prometheus metrics with a Grafana dashboard, and a load-test
   button. `POST /api/demo/reset` puts the store back to its baseline between visitors.
 
-The booth runbook is [docs/DEMO.md](docs/DEMO.md). The software guide
+The booth runbook is [docs/DEMO.md](docs/DEMO.md), the hosted deployment is
+[docs/CLOUD.md](docs/CLOUD.md). The software guide
 ([docs/SOFTWARE.md](docs/SOFTWARE.md)) covers the pipeline, TLS, recovery and limitations;
 [docs/COMMERCE.md](docs/COMMERCE.md) covers the store, the agent and the UCP binding.
 
@@ -80,6 +81,9 @@ Grafana. The `tools/*.py` scripts are thin wrappers that call the API from the h
 Then open <http://localhost:5173> and sign in with the account in `.env` (default
 `admin@admin.com` / `admin`). `python tools/dev.py up --observe` adds Grafana at
 <http://localhost:3000>; `--lan` exposes the store on the booth Wi-Fi (set `LAN_HOST`).
+
+**Hosted on Azure**, for buyers' agents anywhere: `tools/cloud/azure.sh create` then
+`deploy` puts the same stack on one VM behind Caddy with HTTPS; see [docs/CLOUD.md](docs/CLOUD.md).
 
 **The pricing pipeline alone**, with `make`:
 

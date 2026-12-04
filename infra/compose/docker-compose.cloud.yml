@@ -36,6 +36,10 @@ services:
     # the built console instead.
     profiles: ["dev"]
   dashboard-api:
+    # Behind Caddy the API sees plain HTTP; trusting the proxy's X-Forwarded-*
+    # headers makes request.base_url https://SITE_HOST, so the storefront's
+    # product and media URLs come out as https links.
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", "*"]
     environment:
       CORS_ORIGINS: https://${SITE_HOST}
       SESSION_COOKIE_SECURE: "true"
