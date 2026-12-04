@@ -1,0 +1,48 @@
+# Hosted deployment: the same stack as `docker-compose.software.yml`, with the
+# console built as a static bundle and served by Caddy on ports 80/443 under
+# one hostname (SITE_HOST), which also fronts the API and the mock competitors.
+# Everything else keeps its loopback-only binding, so from the internet the VM
+# exposes exactly 22, 80 and 443.
+#
+#   docker compose --env-file .env -f infra/compose/docker-compose.yml \
+#     -f infra/compose/docker-compose.software.yml \
+#     -f infra/compose/docker-compose.cloud.yml up -d --build
+#
+# .env on the host needs SITE_HOST (the DNS name that points at this machine),
+# SESSION_COOKIE_SECURE=true and real secrets; tools/cloud/azure.sh writes it.
+services:
+  edge:
+    build:
+      context: ../../services/dashboard-web
+      dockerfile: Dockerfile.static
+      args:
+        VITE_API_URL: origin
+        VITE_WS_URL: auto
+    container_name: rp-edge
+    environment:
+      SITE_HOST: ${SITE_HOST:?Set SITE_HOST in .env to the public DNS name of this machine}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      dashboard-api: {condition: service_healthy}
+      competitors: {condition: service_healthy}
+    restart: unless-stopped
+  dashboard-web:
+    # The hot-reloading dev server stays out of the hosted stack; `edge` serves
+    # the built console instead.
+    profiles: ["dev"]
+  dashboard-api:
+    environment:
+      CORS_ORIGINS: https://${SITE_HOST}
+      SESSION_COOKIE_SECURE: "true"
+      UCP_BASE_URL: https://${SITE_HOST}
+  competitors:
+    environment:
+      COMPETITORS_PUBLIC_URL: https://${SITE_HOST}/competitors
+volumes:
+  caddy-data:
+  caddy-config:

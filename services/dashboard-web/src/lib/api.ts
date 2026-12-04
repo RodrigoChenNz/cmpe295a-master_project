@@ -19,6 +19,9 @@ import type {
  *  session cookie stays same-site, which its SameSite=Lax attribute requires. */
 function resolveBase(): string {
   const configured = import.meta.env.VITE_API_URL ?? 'http://localhost:8000';
+  // 'origin': the API is served on the console's own origin behind a reverse
+  // proxy (the cloud deployment: Caddy routes /api, /ws and /static to it).
+  if (configured === 'origin') return window.location.origin;
   if (configured !== 'auto') return configured.replace(/\/$/, '');
   const port = import.meta.env.VITE_API_PORT ?? '8000';
   return `${window.location.protocol}//${window.location.hostname}:${port}`;
