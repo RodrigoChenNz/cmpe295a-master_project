@@ -169,3 +169,29 @@ def test_hosted_broker_gives_shelf_labels_a_read_only_login_and_the_firmware_com
         py_compile.compile(str(ROOT / "edge" / "esp32-lcd" / name), doraise=True)
     main = (ROOT / "edge" / "esp32-lcd" / "main.py").read_text()
     assert 'getattr(config, "MQTT_USER", None)' in main
+
+
+def test_ingest_pool_restarts_cleanly_on_a_new_event_loop():
+    """A module-level pool outlives the event loop of the first bus run (every test
+    gets its own loop); the next run must get live workers and fresh queues."""
+    import asyncio
+
+    from app.pool import KeyedPool
+
+    seen = []
+
+    async def handler(topic, payload):
+        seen.append((topic, payload))
+
+    pool = KeyedPool(handler, workers=2)
+
+    async def one_run(topic):
+        pool.start()
+        await pool.submit(topic, b"{}")
+        await asyncio.wait_for(asyncio.gather(*(q.join() for q in pool.queues)), 2)
+        await pool.stop()
+
+    asyncio.run(one_run("retail/shelf/SHLF-001"))
+    asyncio.run(one_run("retail/shelf/SHLF-002"))
+    assert [t for t, _ in seen] == ["retail/shelf/SHLF-001", "retail/shelf/SHLF-002"]
+    assert pool.tasks == [] and pool.handled == 2

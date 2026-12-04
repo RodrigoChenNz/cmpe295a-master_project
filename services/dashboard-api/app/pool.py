@@ -27,7 +27,8 @@ class KeyedPool:
     def __init__(self, handler: Handler, workers: int = 8, depth: int = 500):
         self.handler = handler
         self.size = max(1, workers)
-        self.queues: list[asyncio.Queue] = [asyncio.Queue(maxsize=depth) for _ in range(self.size)]
+        self.maxsize = depth
+        self.queues: list[asyncio.Queue] = []
         self.tasks: list[asyncio.Task] = []
         self.handled = 0
         self.failed = 0
@@ -42,8 +43,15 @@ class KeyedPool:
         return parts[-1]
 
     def start(self) -> None:
-        if self.tasks:
+        """Create the workers on the running event loop.
+
+        Safe to call again after stop(), and after the loop that ran the previous
+        workers has closed (each test, for one): queues bind to the loop that
+        first uses them, so a fresh start makes fresh queues as well as tasks.
+        """
+        if self.tasks and not all(task.done() for task in self.tasks):
             return
+        self.queues = [asyncio.Queue(maxsize=self.maxsize) for _ in range(self.size)]
         self.tasks = [asyncio.create_task(self._worker(i), name=f"ingest-{i}") for i in range(self.size)]
 
     async def stop(self) -> None:
@@ -57,6 +65,8 @@ class KeyedPool:
         self.tasks = []
 
     async def submit(self, topic: str, payload: bytes) -> None:
+        if not self.queues:
+            raise RuntimeError("KeyedPool.submit() before start()")
         index = zlib.crc32(self.key(topic).encode()) % self.size
         await self.queues[index].put((topic, payload, time.monotonic()))
 

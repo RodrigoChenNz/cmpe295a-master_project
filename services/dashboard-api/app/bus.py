@@ -194,10 +194,21 @@ async def _drain_backlog() -> None:
 async def run(stop: asyncio.Event) -> None:
     """Hold an MQTT connection open, reconnecting with backoff, until `stop`.
 
-    Importing aiomqtt lazily keeps the service importable (and testable, and
-    runnable against Postgres alone) on a machine with no broker library.
+    The ingest pool lives exactly as long as this call: started on this event
+    loop, stopped on the way out, so a later run (the next test, say) never
+    inherits workers from a loop that has since closed.
     """
     ingest_pool.start()
+    try:
+        await _run(stop)
+    finally:
+        await ingest_pool.stop()
+
+
+async def _run(stop: asyncio.Event) -> None:
+    """Importing aiomqtt lazily keeps the service importable (and testable, and
+    runnable against Postgres alone) on a machine with no broker library.
+    """
     global _client
 
     if not settings.mqtt_enabled:
