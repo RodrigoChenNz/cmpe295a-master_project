@@ -18,6 +18,7 @@ from decimal import Decimal
 from pathlib import Path
 from uuid import uuid4
 
+import asyncpg
 import httpx
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import Field
@@ -126,6 +127,17 @@ async def demo_status(user: Reader):
 @router.post("/api/demo/reset")
 async def reset(user: Manager):
     require_demo_mode()
+    for attempt in range(3):
+        try:
+            return await _reset(user)
+        except asyncpg.DeadlockDetectedError:
+            # The truncate below meets an ingest worker writing a shelf confirmation
+            # and Postgres aborts one side. The reset is idempotent: try again shortly.
+            await asyncio.sleep(0.5 * (attempt + 1))
+    raise HTTPException(503, "The store was busy; run the reset again.")
+
+
+async def _reset(user):
     base = baseline()
     started = datetime.now(timezone.utc)
     async with db.pool().acquire() as conn, conn.transaction():

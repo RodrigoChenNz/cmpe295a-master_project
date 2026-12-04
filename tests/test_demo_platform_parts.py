@@ -195,3 +195,29 @@ def test_ingest_pool_restarts_cleanly_on_a_new_event_loop():
     asyncio.run(one_run("retail/shelf/SHLF-002"))
     assert [t for t, _ in seen] == ["retail/shelf/SHLF-001", "retail/shelf/SHLF-002"]
     assert pool.tasks == [] and pool.handled == 2
+
+
+async def test_demo_reset_retries_after_a_deadlock(monkeypatch):
+    """TRUNCATE can meet an ingest worker mid-write; Postgres aborts one side.
+    The endpoint tries again instead of answering 500 at the booth."""
+    import asyncpg
+
+    from app.commerce import demo
+
+    calls = []
+
+    async def flaky(user):
+        calls.append(user)
+        if len(calls) < 3:
+            raise asyncpg.DeadlockDetectedError("deadlock detected")
+        return {"products": 26}
+
+    monkeypatch.setattr(demo, "_reset", flaky)
+    monkeypatch.setattr(demo, "require_demo_mode", lambda: None)
+    monkeypatch.setattr(demo.asyncio, "sleep", _no_sleep)
+    assert await demo.reset(user="manager") == {"products": 26}
+    assert len(calls) == 3
+
+
+async def _no_sleep(_seconds):
+    return None
