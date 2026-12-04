@@ -150,3 +150,22 @@ def test_product_tiles_match_the_generator_and_the_reset_finds_them():
     assert demo.images_dir() == ROOT / "infra" / "demo" / "images"
     assert demo.picture("SKU-001") == "/static/products/SKU-001.svg"
     assert demo.picture("SKU-999") is None
+
+
+def test_hosted_broker_gives_shelf_labels_a_read_only_login_and_the_firmware_compiles():
+    conf = (ROOT / "infra" / "mosquitto" / "mosquitto.cloud.conf").read_text()
+    directives = [line.split()[0] for line in conf.splitlines() if line.strip() and not line.startswith("#")]
+    assert directives[0] == "per_listener_settings", "must come before any listener"
+    public = conf.split("listener 1884", 1)[1]
+    assert "allow_anonymous false" in public and "password_file" in public and "acl_file" in public
+    acl = (ROOT / "infra" / "mosquitto" / "acl.shelf").read_text()
+    rules = [line.split() for line in acl.splitlines() if line.startswith("topic")]
+    assert rules and all(r[1] == "read" for r in rules), "labels may only read"
+    assert ["topic", "read", "retail/price/+"] in rules
+
+    import py_compile
+
+    for name in ("main.py", "lcd.py", "config.example.py"):
+        py_compile.compile(str(ROOT / "edge" / "esp32-lcd" / name), doraise=True)
+    main = (ROOT / "edge" / "esp32-lcd" / "main.py").read_text()
+    assert 'getattr(config, "MQTT_USER", None)' in main

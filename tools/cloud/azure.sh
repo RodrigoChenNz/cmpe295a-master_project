@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The hosted demo on one Azure VM, from the Azure CLI on your laptop.
 #
-#   tools/cloud/azure.sh create     # resource group + Ubuntu VM + DNS name, ports 22/80/443
+#   tools/cloud/azure.sh create     # resource group + Ubuntu VM + DNS name, ports 22/80/443/1883
 #   tools/cloud/azure.sh deploy     # install Docker, ship this checkout, write .env once, build, start, reset + nightly run
 #   tools/cloud/azure.sh status     # power state, address, container list
 #   tools/cloud/azure.sh logs [svc] # follow compose logs on the VM
@@ -40,7 +40,7 @@ create() {
     --admin-username "$ADMIN" --ssh-key-values "$KEY.pub" --public-ip-sku Standard \
     --public-ip-address-dns-name "$DNS_LABEL" --os-disk-size-gb 32 --storage-sku StandardSSD_LRS \
     --nsg-rule SSH -o none
-  az vm open-port -g "$RG" -n "$VM" --port 80,443 --priority 1010 -o none
+  az vm open-port -g "$RG" -n "$VM" --port 80,443,1883 --priority 1010 -o none   # 1883: shelf labels (MQTT)
   echo "VM ready: https://$(fqdn)  ($(ip))"
 }
 
@@ -58,12 +58,10 @@ mkdir -p ~/shelfiq
 REMOTE
   echo "== shipping this checkout (committed files only)"
   (cd "$ROOT" && git archive --format=tar HEAD) | remote 'rm -rf ~/shelfiq/app && mkdir -p ~/shelfiq/app && tar -x -C ~/shelfiq/app && ln -sfn ~/shelfiq/.env ~/shelfiq/app/.env'
-  echo "== writing ~/shelfiq/.env once, with generated secrets"
+  echo "== writing ~/shelfiq/.env once, with generated secrets (later deploys only add missing keys)"
   remote "SITE_HOST='$host' python3 - <<'PY'
 import os, pathlib, secrets
 env = pathlib.Path.home() / 'shelfiq' / '.env'
-if env.exists():
-    print('.env exists, keeping it'); raise SystemExit
 example = (pathlib.Path.home() / 'shelfiq' / 'app' / '.env.example').read_text()
 values = {
     'SITE_HOST': os.environ['SITE_HOST'],
@@ -74,7 +72,18 @@ values = {
     'COMMERCE_AGENT_KEY': secrets.token_urlsafe(24),
     'COMMERCE_WEBHOOK_KEY': secrets.token_urlsafe(24),
     'GRAFANA_PASSWORD': secrets.token_urlsafe(12),
+    'MQTT_SHELF_PASSWORD': secrets.token_urlsafe(16),   # shelf labels' broker login (read-only)
 }
+if env.exists():
+    have = {line.split('=', 1)[0] for line in env.read_text().splitlines() if '=' in line}
+    missing = {k: v for k, v in values.items() if k not in have}
+    if missing:
+        with env.open('a') as f:
+            f.write(''.join(f'{k}={v}\n' for k, v in missing.items()))
+        print('.env exists; added', ', '.join(missing))
+    else:
+        print('.env exists, keeping it')
+    raise SystemExit
 lines = []
 for line in example.splitlines():
     key = line.split('=', 1)[0]
@@ -96,6 +105,7 @@ PY"
   echo
   echo "Store:   https://$host            (console sign-in: admin@admin.com, password in ~/shelfiq/.env on the VM)"
   echo "Buyers:  SHELFIQ_STORE_URL=https://$host  COMPETITORS_URL=https://$host/competitors"
+  echo "Labels:  MQTT_BROKER=$host  MQTT_PORT=1883  MQTT_USER=shelf  MQTT_PASSWORD=<MQTT_SHELF_PASSWORD in ~/shelfiq/.env>"
 }
 
 status() {
@@ -108,7 +118,7 @@ case "${1:-}" in
   deploy)  deploy ;;
   status)  status ;;
   logs)    remote "cd ~/shelfiq/app && sudo docker compose --env-file .env $COMPOSE_FILES logs -f --tail=100 ${2:-}" ;;
-  ssh)     remote ;;
+  ssh)     shift; remote "$@" ;;   # no arguments: a shell on the VM; with: run that command there
   stop)    az vm deallocate -g "$RG" -n "$VM" -o none && echo "deallocated: no compute charges until start" ;;
   start)   az vm start -g "$RG" -n "$VM" -o none && echo "running: https://$(fqdn)" ;;
   destroy) az group delete -n "$RG" --yes --no-wait && echo "deleting resource group $RG" ;;

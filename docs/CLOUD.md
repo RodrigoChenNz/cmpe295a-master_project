@@ -14,7 +14,7 @@ Needs the Azure CLI signed in (`az login`, subscription "Azure for Students"),
 `ssh` and `git`. Everything is `tools/cloud/azure.sh`:
 
 ```bash
-tools/cloud/azure.sh create     # once: resource group, VM, DNS name, ports 22/80/443
+tools/cloud/azure.sh create     # once: resource group, VM, DNS name, ports 22/80/443/1883
 tools/cloud/azure.sh deploy     # ship the committed checkout, build, start, reset + nightly run
 tools/cloud/azure.sh status     # power state, address, containers
 tools/cloud/azure.sh logs api   # follow a service's logs
@@ -35,8 +35,12 @@ it: `tools/cloud/azure.sh ssh`, then `cat ~/shelfiq/.env`.
 - `https://<host>/api/storefront/...`, `/api/public/...`, `/static/products/...`,
   `/ucp/...`, `/.well-known/...`, `/health` for buyers' agents.
 - `https://<host>/competitors/...` the mock competitor stores.
-- Not routed, so not public: `/metrics`, `/docs`, PostgreSQL, Redis, MQTT,
-  Grafana and Prometheus (reach them over `ssh -L` if needed).
+- `mqtt://<host>:1883` for shelf labels, with a login (`shelf`, password
+  `MQTT_SHELF_PASSWORD` in `~/shelfiq/.env`) that can only read `retail/price/+`
+  and the display map. The services use a separate anonymous listener that stays
+  inside the Docker network.
+- Not routed, so not public: `/metrics`, `/docs`, PostgreSQL, Redis, Grafana and
+  Prometheus (reach them over `ssh -L` if needed).
 
 ## A buyer's agent against the hosted store
 
@@ -46,6 +50,23 @@ set SHELFIQ_STORE_URL=https://shelfiq-sjsu.northcentralus.cloudapp.azure.com
 set COMPETITORS_URL=https://shelfiq-sjsu.northcentralus.cloudapp.azure.com/competitors
 python -m agents.shopper
 ```
+
+## A shelf label against the hosted store
+
+The ESP32 LCD label (`edge/esp32-lcd`) needs only internet access, from any
+2.4 GHz Wi-Fi or a phone hotspot. In its `config.py`:
+
+```python
+WIFI_SSID = "..."; WIFI_PASSWORD = "..."
+MQTT_BROKER = "shelfiq-sjsu.northcentralus.cloudapp.azure.com"
+MQTT_PORT = 1883
+MQTT_USER = "shelf"
+MQTT_PASSWORD = "..."    # tools/cloud/azure.sh ssh 'grep MQTT_SHELF ~/shelfiq/.env'
+```
+
+A price approved in the hosted console, or **Resend current price** on a label,
+reaches the LCD within a second. A VM created before 2026-12-03 needs the port
+opened once: `az vm open-port -g shelfiq-demo -n shelfiq-vm --port 1883 --priority 1020`.
 
 ## Updating
 
