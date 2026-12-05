@@ -62,6 +62,12 @@ MAP_TOPIC = "retail/config/display_map"
 DYNAMIC_MAP = getattr(config, "DYNAMIC_MAP", False)
 SHOW_REASON = getattr(config, "SHOW_REASON", False)
 SEEN_MAX = 100   # latest live price kept in RAM for this many products (DYNAMIC_MAP only)
+FIRMWARE = "esp32-lcd/2.0"   # named in every shelf report, so the console knows what it talks to
+PING_MS = 15000       # half the MQTT keepalive: without pings the broker (and a phone
+                      # hotspot's NAT) drops the session after 45 s and the board is
+                      # deaf for the next minute
+HEARTBEAT_MS = 60000  # "still here" for each labelled display; the console marks an
+                      # LCD offline after three missed beats
 
 # ---- LCDs ----
 DISPLAYS = getattr(config, "DISPLAYS", None) or [{"sku": "SKU-001"}]
@@ -144,28 +150,99 @@ def price_line(price, reason, cached):
         return (p + " " + reason[:room])[:16]
     return p
 
-def draw(s, price, reason, cached=False):
-    if s["name"]:
+def draw(s, price, reason, cached=False, lines=None):
+    if lines:
+        # The console's own layout for this price (see render_lines): drawing
+        # exactly these two lines is what lets this label confirm the price.
+        s["lcd"].write_line(0, lines[0])
+        s["lcd"].write_line(1, lines[1])
+    elif s["name"]:
         s["lcd"].write_line(0, s["name"])
         s["lcd"].write_line(1, price_line(price, reason, cached))
     else:
         s["lcd"].write_line(0, line1(s["sku"], price))
         s["lcd"].write_line(1, reason[:16])
 
-def show(sku, price, reason, cached=False):
-    n = 0
-    for s in SLOTS.values():
-        if s["sku"] == sku:
-            draw(s, price, reason, cached)
-            n += 1
-    if n == 0:
+def show(sku, price, reason, cached=False, lines=None):
+    """Draws the price on every display showing that product; returns those displays."""
+    drawn = [s for s in SLOTS.values() if s["sku"] == sku]
+    for s in drawn:
+        draw(s, price, reason, cached, lines)
+    if not drawn:
         print("no display for", sku)
-    return n > 0
+    return drawn
 
 def remember(sku, price, reason):
     if last.get(sku) != (price, reason):
         save_last(sku, price, reason)
         last[sku] = (price, reason)
+
+# ---- telling the console what the glass shows ----
+def render_lines(display_name, price, reason):
+    """The console's layout for a shelf label (retail/device.py render_lines):
+    the display name on line 1, price and reason on line 2. The console compares
+    a confirmation against exactly these lines, so this must stay in step."""
+    money = "$%.2f" % price
+    room = 16 - len(money) - 1
+    line2 = money + " " + reason[:room] if room >= 4 and reason else money
+    return display_name.upper()[:16], line2[:16]
+
+time_synced = False
+
+def sync_time():
+    """Shelf reports carry timestamps; the ESP32 has no clock until NTP sets one."""
+    global time_synced
+    if time_synced:
+        return
+    try:
+        import ntptime
+        ntptime.settime()
+        time_synced = True
+    except Exception as e:
+        print("time sync failed:", e)
+
+def iso_now():
+    t = time.gmtime()
+    return "%04d-%02d-%02dT%02d:%02d:%02dZ" % t[:6]
+
+def wifi_rssi():
+    try:
+        return network.WLAN(network.STA_IF).status("rssi")
+    except Exception:
+        return None
+
+outbox = []   # (topic, payload) reports waiting for the main loop to send them
+
+def report(c, s, event, price=None, lines=None, publication_id=None):
+    """Queue a ShelfObservation (contracts/shelf.schema.json) for one display:
+    "rendered" right after a live price is drawn, "heartbeat" once a minute.
+    Only displays with a console label id report; the console pairs that label
+    with the product, marks it online and shows when it was last heard.
+
+    Queued, never published here: this runs inside the MQTT callback, and
+    umqtt.simple waits for a QoS 1 acknowledgement by reading the socket, so a
+    publish nested in a callback swallows another publish's acknowledgement
+    and blocks until the broker times the board out. The main loop sends."""
+    if not s["label"] or not time_synced:
+        return
+    obs = {"label_id": s["label"], "product_id": s["sku"], "event": event,
+           "ts": iso_now(), "firmware": FIRMWARE, "emulated": False}
+    r = wifi_rssi()
+    if isinstance(r, int) and -120 <= r <= 0:
+        obs["rssi"] = r
+    if event == "rendered":
+        obs["publication_id"] = publication_id
+        obs["price"] = price
+        obs["line1"], obs["line2"] = lines
+        obs["rendered_at"] = obs["ts"]
+    outbox.append((b"retail/shelf/" + s["label"].encode(), json.dumps(obs).encode()))
+
+def send_reports(c):
+    """From the main loop only (see report): one QoS 1 publish per queued report."""
+    while outbox:
+        topic, payload = outbox[0]
+        c.publish(topic, payload, qos=1)
+        outbox.pop(0)
 
 # ---- dynamic display map ----
 def apply_map(entries):
@@ -245,14 +322,29 @@ for s in SLOTS.values():
 
 # ---- Wi-Fi ----
 def wifi_connect():
+    """True once the board is on the Wi-Fi (and its clock is set)."""
     wlan = network.WLAN(network.STA_IF)
     wlan.active(True)
     if not wlan.isconnected():
-        wlan.connect(config.WIFI_SSID, config.WIFI_PASSWORD)
+        try:
+            if wlan.status() != network.STAT_CONNECTING:
+                wlan.connect(config.WIFI_SSID, config.WIFI_PASSWORD)
+        except OSError as e:
+            # "Wifi Internal State Error": the driver is still on its last attempt
+            # (the network is gone or out of reach). Wait for it rather than nag.
+            print("wifi busy:", e)
         t = 20
         while not wlan.isconnected() and t > 0:
             time.sleep(1)
             t -= 1
+        if not wlan.isconnected():
+            print("Wi-Fi", config.WIFI_SSID, "not reachable yet")
+            try:
+                wlan.disconnect()   # reset a stuck attempt so the next one starts clean
+            except OSError:
+                pass
+    if wlan.isconnected():
+        sync_time()
     return wlan.isconnected()
 
 # ---- MQTT ----
@@ -272,9 +364,18 @@ def on_message(topic, payload):
         reason = str(msg["reason_tag"])
         if DYNAMIC_MAP and (sku in seen or len(seen) < SEEN_MAX):
             seen[sku] = (price, reason)
-        if show(sku, price, reason):
+        # A price from the console carries the display name and a publication id;
+        # draw the console's layout so the confirmation below can match it exactly.
+        name = msg.get("display_name")
+        lines = render_lines(name, price, reason) if name else None
+        drawn = show(sku, price, reason, lines=lines)
+        if drawn:
             remember(sku, price, reason)
             print("shown:", sku, price, reason)
+            publication = msg.get("publication_id")
+            if lines and publication:
+                for s in drawn:
+                    report(client, s, "rendered", price, lines, publication)
     except Exception as e:
         print("bad message ignored:", e)
 
@@ -293,19 +394,36 @@ def mqtt_connect():
 
 # ---- main ----
 client = None
+last_ping = last_beat = time.ticks_ms()
 while True:
     try:
         if client is None:
-            wifi_connect()
+            if not wifi_connect():
+                time.sleep(5)
+                continue
             client = mqtt_connect()
             print("MQTT connected, subscribed to", config.TOPIC)
+            last_ping = last_beat = time.ticks_ms()
             for s in SLOTS.values():
                 if s["sku"] not in last:
                     s["lcd"].write_line(0, "Waiting for")
                     s["lcd"].write_line(1, "price...")
+                report(client, s, "heartbeat")
         client.check_msg()
+        now = time.ticks_ms()
+        if time.ticks_diff(now, last_beat) > HEARTBEAT_MS:
+            for s in SLOTS.values():
+                report(client, s, "heartbeat")
+            last_beat = now
+        if outbox:
+            send_reports(client)
+            last_ping = now        # a publish is traffic too
+        elif time.ticks_diff(now, last_ping) > PING_MS:
+            client.ping()
+            last_ping = now
         time.sleep_ms(100)
     except OSError as e:
         print("connection problem:", e)
         client = None
+        del outbox[:]              # stale reports; the next connection heartbeats afresh
         time.sleep(3)

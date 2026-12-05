@@ -84,11 +84,17 @@ PICTURE_TYPES = ("jpg", "jpeg", "png", "webp", "svg")
 
 def picture(pid: str) -> str | None:
     """The served path of a product's picture, or None when nothing is committed
-    for it. A photograph (jpg/png/webp) wins over the generated SVG tile."""
+    for it. A photograph (jpg/png/webp) wins over the generated SVG tile. The
+    path carries a short hash of the file, so a regenerated picture is a new URL
+    and no browser or proxy can keep showing the old one."""
+    import hashlib
+
     folder = images_dir()
     for ext in PICTURE_TYPES:
-        if (folder / f"{pid}.{ext}").is_file():
-            return f"/static/products/{pid}.{ext}"
+        path = folder / f"{pid}.{ext}"
+        if path.is_file():
+            digest = hashlib.sha1(path.read_bytes()).hexdigest()[:8]
+            return f"/static/products/{pid}.{ext}?v={digest}"
     return None
 
 
@@ -178,6 +184,51 @@ async def _reset(user):
             store["demo_wallet_minor"],
         )
 
+        # The seed's "sample data" banner describes the design prototype's data;
+        # from the first reset on, every figure is the demo baseline and live state.
+        if await conn.fetchval("SELECT to_regclass('public.sample_data_marker') IS NOT NULL"):
+            await conn.execute("DELETE FROM sample_data_marker")
+
+        # Shelf labels: the baseline names the displays that physically exist.
+        # Placeholder labels that no device ever claimed are removed; e-ink tags
+        # adopted at the booth carry a device id and stay. The baseline labels are
+        # (re)paired and keep whatever state the device last reported; a label
+        # never heard from is offline until it speaks.
+        labels = base.get("labels", {})
+        keep = list(labels)
+        await conn.execute("DELETE FROM label_pushes")  # they point at the price history just deleted
+        await conn.execute(
+            "DELETE FROM label_events WHERE label_id IN (SELECT label_id FROM shelf_labels WHERE device_id IS NULL AND label_id<>ALL($1))",
+            keep,
+        )
+        removed = await conn.fetchval(
+            "WITH gone AS (DELETE FROM shelf_labels WHERE device_id IS NULL AND label_id<>ALL($1) RETURNING 1) SELECT count(*) FROM gone",
+            keep,
+        )
+        for label_id, spec in labels.items():
+            # A label whose last report came from the emulator carries readings no
+            # device ever sent (firmware "emulator-1.0", a signal, a battery): back
+            # to "never heard from". What a real board reported stays.
+            await conn.execute(
+                """INSERT INTO shelf_labels(label_id,kind,product_id,slot_code,status,paired_at)
+                   VALUES($1,$2,$3,$4,'offline',now())
+                   ON CONFLICT(label_id) DO UPDATE SET kind=EXCLUDED.kind,product_id=EXCLUDED.product_id,
+                       slot_code=COALESCE(EXCLUDED.slot_code,shelf_labels.slot_code),
+                       paired_at=COALESCE(shelf_labels.paired_at,now()),
+                       status=CASE WHEN shelf_labels.emulated THEN 'offline' ELSE shelf_labels.status END,
+                       last_seen_at=CASE WHEN shelf_labels.emulated THEN NULL ELSE shelf_labels.last_seen_at END,
+                       firmware=CASE WHEN shelf_labels.emulated THEN NULL ELSE shelf_labels.firmware END,
+                       rssi_dbm=CASE WHEN shelf_labels.emulated THEN NULL ELSE shelf_labels.rssi_dbm END,
+                       battery_pct=CASE WHEN shelf_labels.emulated THEN NULL ELSE shelf_labels.battery_pct END,
+                       rendered_line1=CASE WHEN shelf_labels.emulated THEN NULL ELSE shelf_labels.rendered_line1 END,
+                       rendered_line2=CASE WHEN shelf_labels.emulated THEN NULL ELSE shelf_labels.rendered_line2 END,
+                       emulated=FALSE""",
+                label_id,
+                spec["kind"],
+                spec["product_id"],
+                spec.get("slot_code"),
+            )
+
         restored = 0
         for pid, spec in base["products"].items():
             row = await conn.fetchrow("SELECT * FROM products WHERE product_id=$1", pid)
@@ -222,15 +273,18 @@ async def _reset(user):
             restored += 1
 
         await audit(
-            conn, "demo_reset", "store", user.username, {"products": restored, "cleared": COMMERCE_TABLES}
+            conn, "demo_reset", "store", user.username,
+            {"products": restored, "cleared": COMMERCE_TABLES, "labels": keep, "placeholder_labels_removed": removed},
         )
 
-    for event in ("products", "settings", "decision", "order", "run", "inventory", "market", "price"):
+    for event in ("products", "settings", "decision", "order", "run", "inventory", "market", "price", "labels"):
         bus.emit(event, reset=True)
     return {
         "reset_at": started.isoformat(),
         "products": restored,
         "cleared": COMMERCE_TABLES,
+        "labels": keep,
+        "placeholder_labels_removed": removed,
         "wallet_minor": store["demo_wallet_minor"],
     }
 

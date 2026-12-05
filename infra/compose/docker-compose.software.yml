@@ -99,6 +99,9 @@ services:
     environment:
       <<: *worker-env
       DEVICE_STATE: /srv/artifacts/device.sqlite3
+      # Empty: the emulator answers for no label, so only real displays report.
+      # "*" or a list of label ids on a laptop without hardware (see .env.example).
+      EMULATE_LABELS: ${EMULATE_LABELS:-}
     volumes:
       - device-flash:/srv/artifacts
     depends_on:

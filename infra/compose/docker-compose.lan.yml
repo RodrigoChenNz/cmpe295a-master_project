@@ -8,6 +8,12 @@
 # The console follows the browser's host (VITE_API_URL=auto), so it works on
 # http://localhost:5173 at the booth and on http://${LAN_HOST}:5173 for visitors.
 services:
+  mosquitto:
+    # A Wi-Fi shelf label (edge/esp32-lcd) on the booth network talks to the
+    # laptop's broker directly; the base file keeps it on loopback.
+    ports: !override
+      - "0.0.0.0:1883:1883"
+      - "127.0.0.1:9101:9001"
   dashboard-api:
     ports: !override
       - "0.0.0.0:${API_PORT:-8000}:8000"

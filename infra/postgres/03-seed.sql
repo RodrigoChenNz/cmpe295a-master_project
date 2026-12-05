@@ -54,43 +54,28 @@ INSERT INTO locations (location_id, parent_id, name, depth, sort_order) VALUES
   ('aisle-e', 'zone-grocery', 'Aisle E - Fresh counter', 2, 5),
   ('aisle-f', 'zone-tech', 'Aisle F - Electronics', 2, 6),
   ('aisle-g', 'zone-apparel', 'Aisle G - Apparel', 2, 7),
-  ('bay-a-1', 'aisle-a', 'Bay A1', 3, 1),
-  ('bay-a-2', 'aisle-a', 'Bay A2', 3, 2),
-  ('bay-a-3', 'aisle-a', 'Bay A3', 3, 3),
-  ('bay-b-1', 'aisle-b', 'Bay B1', 3, 4),
-  ('bay-c-1', 'aisle-c', 'Bay C1', 3, 5),
-  ('bay-c-2', 'aisle-c', 'Bay C2', 3, 6),
-  ('bay-c-4', 'aisle-c', 'Bay C4', 3, 7),
-  ('bay-d-2', 'aisle-d', 'Bay D2', 3, 8),
-  ('bay-d-3', 'aisle-d', 'Bay D3', 3, 9),
-  ('bay-e-1', 'aisle-e', 'Bay E1', 3, 10),
-  ('bay-f-1', 'aisle-f', 'Bay F1', 3, 11),
-  ('bay-f-2', 'aisle-f', 'Bay F2', 3, 12),
-  ('bay-g-1', 'aisle-g', 'Bay G1', 3, 13),
-  ('bay-g-2', 'aisle-g', 'Bay G2', 3, 14);
+  ('bay-a-2', 'aisle-a', 'Bay A2', 3, 1),
+  ('bay-a-3', 'aisle-a', 'Bay A3', 3, 2),
+  ('bay-b-1', 'aisle-b', 'Bay B1', 3, 3),
+  ('bay-c-2', 'aisle-c', 'Bay C2', 3, 4),
+  ('bay-c-4', 'aisle-c', 'Bay C4', 3, 5),
+  ('bay-d-2', 'aisle-d', 'Bay D2', 3, 6),
+  ('bay-e-1', 'aisle-e', 'Bay E1', 3, 7),
+  ('bay-f-2', 'aisle-f', 'Bay F2', 3, 8),
+  ('bay-g-1', 'aisle-g', 'Bay G1', 3, 9);
 
 INSERT INTO location_slots (slot_code, location_id, sort_order) VALUES
-  ('A1-06', 'bay-a-1', 1),
-  ('A2-11', 'bay-a-2', 2),
-  ('A3-04', 'bay-a-3', 3),
-  ('A3-09', 'bay-a-3', 4),
-  ('B1-02', 'bay-b-1', 5),
-  ('C1-01', 'bay-c-1', 6),
-  ('C2-05', 'bay-c-2', 7),
-  ('C4-07', 'bay-c-4', 8),
-  ('D2-01', 'bay-d-2', 9),
-  ('D3-08', 'bay-d-3', 10),
-  ('E1-03', 'bay-e-1', 11),
-  ('F1-01', 'bay-f-1', 12),
-  ('F1-04', 'bay-f-1', 13),
-  ('F2-02', 'bay-f-2', 14),
-  ('F2-03', 'bay-f-2', 15),
-  ('F2-06', 'bay-f-2', 16),
-  ('G1-02', 'bay-g-1', 17),
-  ('G1-03', 'bay-g-1', 18),
-  ('G1-08', 'bay-g-1', 19),
-  ('G2-01', 'bay-g-2', 20),
-  ('G2-04', 'bay-g-2', 21);
+  ('A2-11', 'bay-a-2', 1),
+  ('A3-04', 'bay-a-3', 2),
+  ('A3-09', 'bay-a-3', 3),
+  ('B1-02', 'bay-b-1', 4),
+  ('C2-05', 'bay-c-2', 5),
+  ('C4-07', 'bay-c-4', 6),
+  ('D2-01', 'bay-d-2', 7),
+  ('E1-03', 'bay-e-1', 8),
+  ('F2-02', 'bay-f-2', 9),
+  ('F2-03', 'bay-f-2', 10),
+  ('G1-02', 'bay-g-1', 11);
 
 -- ── Pricing rules ───────────────────────────────────────────────────────────
 INSERT INTO category_rules (category, ceiling_pct, min_margin_pct, agent_may_suggest, set_by) VALUES
@@ -172,90 +157,18 @@ INSERT INTO product_fields (product_id, pack, values) VALUES
   ('SKU-026', 'clothing', '{"season": "AW26"}'::jsonb);
 
 -- ── Shelf labels ────────────────────────────────────────────────────────────
--- Every third label is a Heltec Vision Master E213 (e-ink, ESP32); the rest
--- are 16x2 character LCDs. Firmware strings differ because the devices do.
+-- The two 16x2 LCDs on the ESP32 board (edge/esp32-lcd); e-ink tags are adopted
+-- from the console when a board is present. Offline until the device reports.
 INSERT INTO shelf_labels (label_id, kind, product_id, slot_code, status,
                           last_seen_at, rssi_dbm, battery_pct, firmware, paired_at) VALUES
-  ('SHLF-0142', 'lcd', 'SKU-001', 'A3-04', 'online', now() - interval '12 seconds', -52, 94, '1.4.2', now() - interval '2592000 seconds'),
-  ('SHLF-0108', 'eink', 'SKU-002', 'B1-02', 'syncing', now() - interval '60 seconds', -61, 88, 'e213-1.4.2', now() - interval '2592000 seconds'),
-  ('SHLF-0121', 'lcd', 'SKU-003', 'A2-11', 'online', now() - interval '40 seconds', -49, 91, '1.4.2', now() - interval '2592000 seconds'),
-  ('SHLF-0117', 'lcd', 'SKU-006', 'A3-09', 'failed', now() - interval '540 seconds', -78, 12, '1.3.9', now() - interval '2592000 seconds'),
-  ('SHLF-0134', 'eink', 'SKU-004', 'C4-07', 'failed', now() - interval '1320 seconds', -81, 46, 'e213-1.3.9', now() - interval '2592000 seconds'),
-  ('SHLF-0102', 'lcd', 'SKU-009', 'A1-06', 'offline', now() - interval '25200 seconds', -95, 4, '1.3.9', now() - interval '2592000 seconds'),
-  ('SHLF-0166', 'lcd', 'SKU-011', 'D3-08', 'offline', now() - interval '39600 seconds', -95, 0, '1.3.9', now() - interval '2592000 seconds'),
-  ('SHLF-0151', 'eink', 'SKU-007', 'E1-03', 'online', now() - interval '18 seconds', -55, 77, 'e213-1.4.2', now() - interval '2592000 seconds'),
-  ('SHLF-0147', 'lcd', 'SKU-010', 'C1-01', 'online', now() - interval '120 seconds', -58, 83, '1.4.2', now() - interval '2592000 seconds'),
-  ('SHLF-0129', 'lcd', 'SKU-008', 'C2-05', 'online', now() - interval '180 seconds', -56, 86, '1.4.2', now() - interval '2592000 seconds'),
-  ('SHLF-0090', 'eink', 'SKU-005', 'D2-01', 'online', now() - interval '60 seconds', -63, 79, 'e213-1.4.2', now() - interval '2592000 seconds'),
-  ('SHLF-0163', 'lcd', NULL, NULL, 'unassigned', now() - interval '5 seconds', -58, 100, '1.4.2', NULL),
-  ('SHLF-0210', 'lcd', 'SKU-015', 'F1-01', 'online', now() - interval '30 seconds', -54, 88, '1.4.2', now() - interval '2592000 seconds'),
-  ('SHLF-0214', 'eink', 'SKU-016', 'F2-02', 'online', now() - interval '60 seconds', -59, 92, 'e213-1.4.2', now() - interval '2592000 seconds'),
-  ('SHLF-0218', 'lcd', 'SKU-017', 'F2-03', 'failed', now() - interval '840 seconds', -79, 38, '1.3.9', now() - interval '2592000 seconds'),
-  ('SHLF-0221', 'lcd', 'SKU-018', 'F2-06', 'online', now() - interval '120 seconds', -57, 85, '1.4.2', now() - interval '2592000 seconds'),
-  ('SHLF-0225', 'eink', 'SKU-019', 'F1-04', 'offline', now() - interval '32400 seconds', -95, 2, 'e213-1.3.9', now() - interval '2592000 seconds'),
-  ('SHLF-0302', 'lcd', 'SKU-021', 'G1-02', 'online', now() - interval '50 seconds', -51, 90, '1.4.2', now() - interval '2592000 seconds'),
-  ('SHLF-0306', 'lcd', 'SKU-022', 'G1-03', 'online', now() - interval '180 seconds', -60, 81, '1.4.2', now() - interval '2592000 seconds'),
-  ('SHLF-0309', 'eink', 'SKU-023', 'G2-01', 'syncing', now() - interval '40 seconds', -64, 87, 'e213-1.4.2', now() - interval '2592000 seconds'),
-  ('SHLF-0313', 'lcd', 'SKU-024', 'G1-08', 'failed', now() - interval '1560 seconds', -83, 29, '1.3.9', now() - interval '2592000 seconds'),
-  ('SHLF-0317', 'lcd', 'SKU-025', 'G2-04', 'offline', now() - interval '21600 seconds', -95, 7, '1.3.9', now() - interval '2592000 seconds');
+  ('SHLF-0142', 'lcd', 'SKU-001', 'A3-04', 'offline', NULL, NULL, NULL, NULL, now() - interval '2592000 seconds'),
+  ('SHLF-0121', 'lcd', 'SKU-003', 'A2-11', 'offline', NULL, NULL, NULL, NULL, now() - interval '2592000 seconds');
 
 -- Products live where their label hangs; unlabelled ones stay unassigned.
 UPDATE products p SET location_id = v.location_id FROM (VALUES
   ('SKU-001', 'bay-a-3'),
-  ('SKU-002', 'bay-b-1'),
-  ('SKU-003', 'bay-a-2'),
-  ('SKU-004', 'bay-c-4'),
-  ('SKU-005', 'bay-d-2'),
-  ('SKU-006', 'bay-a-3'),
-  ('SKU-007', 'bay-e-1'),
-  ('SKU-008', 'bay-c-2'),
-  ('SKU-009', 'bay-a-1'),
-  ('SKU-010', 'bay-c-1'),
-  ('SKU-011', 'bay-d-3'),
-  ('SKU-015', 'bay-f-1'),
-  ('SKU-016', 'bay-f-2'),
-  ('SKU-017', 'bay-f-2'),
-  ('SKU-018', 'bay-f-2'),
-  ('SKU-019', 'bay-f-1'),
-  ('SKU-021', 'bay-g-1'),
-  ('SKU-022', 'bay-g-1'),
-  ('SKU-023', 'bay-g-2'),
-  ('SKU-024', 'bay-g-1'),
-  ('SKU-025', 'bay-g-2')
+  ('SKU-003', 'bay-a-2')
 ) AS v(product_id, location_id) WHERE p.product_id = v.product_id;
-
-INSERT INTO label_events (label_id, event_type, detail, ts) VALUES
-  ('SHLF-0142', 'connected', '{"firmware": "1.4.2"}'::jsonb, now() - interval '2592000 seconds'),
-  ('SHLF-0108', 'connected', '{"firmware": "1.4.2"}'::jsonb, now() - interval '2592000 seconds'),
-  ('SHLF-0121', 'connected', '{"firmware": "1.4.2"}'::jsonb, now() - interval '2592000 seconds'),
-  ('SHLF-0117', 'connected', '{"firmware": "1.3.9"}'::jsonb, now() - interval '2592000 seconds'),
-  ('SHLF-0117', 'battery_low', '{"battery_pct": 12}'::jsonb, now() - interval '21600 seconds'),
-  ('SHLF-0134', 'connected', '{"firmware": "1.3.9"}'::jsonb, now() - interval '2592000 seconds'),
-  ('SHLF-0102', 'connected', '{"firmware": "1.3.9"}'::jsonb, now() - interval '2592000 seconds'),
-  ('SHLF-0102', 'disconnected', '{"last_rssi": -95}'::jsonb, now() - interval '25200 seconds'),
-  ('SHLF-0102', 'battery_low', '{"battery_pct": 4}'::jsonb, now() - interval '21600 seconds'),
-  ('SHLF-0166', 'connected', '{"firmware": "1.3.9"}'::jsonb, now() - interval '2592000 seconds'),
-  ('SHLF-0166', 'disconnected', '{"last_rssi": -95}'::jsonb, now() - interval '39600 seconds'),
-  ('SHLF-0166', 'battery_low', '{"battery_pct": 0}'::jsonb, now() - interval '21600 seconds'),
-  ('SHLF-0151', 'connected', '{"firmware": "1.4.2"}'::jsonb, now() - interval '2592000 seconds'),
-  ('SHLF-0147', 'connected', '{"firmware": "1.4.2"}'::jsonb, now() - interval '2592000 seconds'),
-  ('SHLF-0129', 'connected', '{"firmware": "1.4.2"}'::jsonb, now() - interval '2592000 seconds'),
-  ('SHLF-0090', 'connected', '{"firmware": "1.4.2"}'::jsonb, now() - interval '2592000 seconds'),
-  ('SHLF-0163', 'connected', '{"firmware": "1.4.2"}'::jsonb, now() - interval '2592000 seconds'),
-  ('SHLF-0210', 'connected', '{"firmware": "1.4.2"}'::jsonb, now() - interval '2592000 seconds'),
-  ('SHLF-0214', 'connected', '{"firmware": "1.4.2"}'::jsonb, now() - interval '2592000 seconds'),
-  ('SHLF-0218', 'connected', '{"firmware": "1.3.9"}'::jsonb, now() - interval '2592000 seconds'),
-  ('SHLF-0221', 'connected', '{"firmware": "1.4.2"}'::jsonb, now() - interval '2592000 seconds'),
-  ('SHLF-0225', 'connected', '{"firmware": "1.3.9"}'::jsonb, now() - interval '2592000 seconds'),
-  ('SHLF-0225', 'disconnected', '{"last_rssi": -95}'::jsonb, now() - interval '32400 seconds'),
-  ('SHLF-0225', 'battery_low', '{"battery_pct": 2}'::jsonb, now() - interval '21600 seconds'),
-  ('SHLF-0302', 'connected', '{"firmware": "1.4.2"}'::jsonb, now() - interval '2592000 seconds'),
-  ('SHLF-0306', 'connected', '{"firmware": "1.4.2"}'::jsonb, now() - interval '2592000 seconds'),
-  ('SHLF-0309', 'connected', '{"firmware": "1.4.2"}'::jsonb, now() - interval '2592000 seconds'),
-  ('SHLF-0313', 'connected', '{"firmware": "1.3.9"}'::jsonb, now() - interval '2592000 seconds'),
-  ('SHLF-0317', 'connected', '{"firmware": "1.3.9"}'::jsonb, now() - interval '2592000 seconds'),
-  ('SHLF-0317', 'disconnected', '{"last_rssi": -95}'::jsonb, now() - interval '21600 seconds'),
-  ('SHLF-0317', 'battery_low', '{"battery_pct": 7}'::jsonb, now() - interval '21600 seconds');
 
 -- ── Price history ───────────────────────────────────────────────────────────
 -- Synthesised: six changes over 90 days, walking backwards from each
@@ -474,21 +387,7 @@ INSERT INTO price_history (product_id, price, currency, decision_id, reason_tag,
   ('SKU-001', 3.49, 'USD', '4e919b26-1698-4701-9936-534ed264fbfb', 'Demand up', 'manager', 'rchen', 'stub-0.1', now() - interval '86688 seconds');
 
 INSERT INTO label_pushes (label_id, product_id, decision_id, price, line1, line2, result, published_at, settled_at) VALUES
-  ('SHLF-0147', 'SKU-010', 'dd2cc08d-8a13-4bfc-8606-38636a22611a', 2.79, 'APPLE GALA 1KG', '$2.79    WAS 2.9', 'confirmed', now() - interval '167 seconds', now() - interval '160 seconds'),
-  ('SHLF-0117', 'SKU-006', 'db4e1470-eb4a-412b-9629-030e3dbfc475', 3.65, 'YOGURT GREEK', '$3.65    WAS 3.9', 'failed', now() - interval '836 seconds', now() - interval '829 seconds'),
-  ('SHLF-0306', 'SKU-022', 'f5a50f6f-9356-45e9-be5e-bf6b8081a853', 44.50, 'SHIRT OXFORD', '$44.50   WAS 49.', 'confirmed', now() - interval '2538 seconds', now() - interval '2531 seconds'),
-  ('SHLF-0147', 'SKU-010', '03fd7036-2e70-4029-8f6b-9e590335cdb3', 2.95, 'APPLE GALA 1KG', '$2.95    WAS 3.1', 'confirmed', now() - interval '6243 seconds', now() - interval '6236 seconds'),
-  ('SHLF-0221', 'SKU-018', '778cc491-dbc5-444f-839e-5c8f2e9be372', 34.50, 'CHARGER 65W', '$34.50', 'confirmed', now() - interval '7180 seconds', now() - interval '7173 seconds'),
-  ('SHLF-0134', 'SKU-004', 'dee59ca7-3772-4ae4-aa2a-831d60acddda', 2.79, 'TOMATO CHERRY', '$2.79    WAS 2.9', 'pending', now() - interval '8206 seconds', NULL),
   ('SHLF-0121', 'SKU-003', 'b664aeeb-a5c6-4120-bd91-ebddfa18eff2', 5.99, 'EGGS FREERANGE', '$5.99', 'confirmed', now() - interval '9891 seconds', now() - interval '9884 seconds'),
-  ('SHLF-0313', 'SKU-024', '2048f4a2-33b3-4f94-89df-2144c49a8c86', 159.00, 'COAT QUILTED', '$159.00  WAS 175', 'failed', now() - interval '12209 seconds', now() - interval '12202 seconds'),
-  ('SHLF-0129', 'SKU-008', '5e07f56c-0051-4ea5-a88a-7409d6b95fa8', 2.49, 'SPINACH BABY', '$2.49    WAS 2.6', 'confirmed', now() - interval '14534 seconds', now() - interval '14527 seconds'),
-  ('SHLF-0166', 'SKU-011', '8248b985-a822-4960-83b0-1c3b7aef1846', 1.95, 'RYE CRACKERS', '$1.95    WAS 2.2', 'failed', now() - interval '16419 seconds', now() - interval '16412 seconds'),
-  ('SHLF-0317', 'SKU-025', 'd4c8b1e9-4025-46fa-a9b8-947455f93baf', 54.99, 'TRAINERS CNVS', '$54.99   WAS 59.', 'confirmed', now() - interval '68163 seconds', now() - interval '68156 seconds'),
-  ('SHLF-0102', 'SKU-009', '64bf31b2-3e45-4c57-b641-846beaf8aff5', 3.15, 'BUTTER SALTED', '$3.15    WAS 3.3', 'confirmed', now() - interval '71407 seconds', now() - interval '71400 seconds'),
-  ('SHLF-0108', 'SKU-002', '7c6818df-2f7e-48be-8329-cfe926107b8d', 4.25, 'SOURDOUGH 800G', '$4.25    WAS 4.5', 'confirmed', now() - interval '73495 seconds', now() - interval '73488 seconds'),
-  ('SHLF-0090', 'SKU-005', '0b424432-131f-482f-be19-c347fd162578', 12.50, 'COFFEE ARABICA', '$12.50', 'confirmed', now() - interval '79341 seconds', now() - interval '79334 seconds'),
-  ('SHLF-0210', 'SKU-015', '33d0ee91-1242-4dbf-ba93-68beaed70256', 449.00, 'TV 4K 55IN', '$449.00  WAS 479', 'confirmed', now() - interval '81296 seconds', now() - interval '81289 seconds'),
   ('SHLF-0142', 'SKU-001', '4e919b26-1698-4701-9936-534ed264fbfb', 3.49, 'MILK ORGANIC 1L', '$3.49', 'confirmed', now() - interval '86686 seconds', now() - interval '86679 seconds');
 
 -- ── SHAP explanations ───────────────────────────────────────────────────────
@@ -654,6 +553,6 @@ CREATE TABLE sample_data_marker (
     seeded_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 INSERT INTO sample_data_marker (id, note) VALUES
-  (TRUE, 'Catalogue, labels, suggestions and decisions are the design prototype''s sample data. Price history is synthesised.');
+  (TRUE, 'Catalogue, suggestions and price history are synthesised sample data until the first demo reset (Commerce > Platform > Reset demo, or python tools/dev.py reset).');
 
 COMMIT;

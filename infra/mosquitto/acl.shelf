@@ -1,6 +1,7 @@
-# Who may do what on the hosted broker's public listener (mosquitto.cloud.conf).
-# Shelf labels read the current price of every product and the display map.
-# Nothing here may publish, so a leaked label password cannot change a price.
+# Shelf labels read the current price of every product and the display map, and
+# report what their glass shows on their own retail/shelf/{label_id}. They may not
+# publish anywhere else, so a leaked label password cannot change a price.
 user shelf
 topic read retail/price/+
 topic read retail/config/display_map
+topic write retail/shelf/+

@@ -1,5 +1,5 @@
 {
-  "_comment": "The booth starting point. POST /api/demo/reset puts the store back to exactly this: every product online at these prices and stock levels, all orders, offers, decisions, runs and wallets cleared. Stock levels tell a story against the simulator's demand per category: the sourdough, eggs and salmon are nearly out (reorder suggestions), the TV and the linen summer dress are overstocked (markdown pressure).",
+  "_comment": "The booth starting point. POST /api/demo/reset puts the store back to exactly this: every product online at these prices and stock levels, all orders, offers, decisions, runs and wallets cleared. Stock levels tell a story against the simulator's demand per category: the sourdough, eggs and salmon are nearly out (reorder suggestions), the TV and the linen summer dress are overstocked (markdown pressure). Labels: only displays that physically exist are listed; the reset pairs them and removes placeholder labels that no device has ever claimed (adopted e-ink tags, which carry a device id, stay).",
   "store": {
     "commerce_enabled": true,
     "nightly_enabled": false,
@@ -11,6 +11,20 @@
   "supplier": {
     "name": "Demo supplier (simulated)",
     "lead_time_days": 3
+  },
+  "labels": {
+    "SHLF-0142": {
+      "kind": "lcd",
+      "product_id": "SKU-001",
+      "slot_code": "A3-04",
+      "note": "ESP32 LCD 1 (GPIO 21/22) on Het's board"
+    },
+    "SHLF-0121": {
+      "kind": "lcd",
+      "product_id": "SKU-003",
+      "slot_code": "A2-11",
+      "note": "ESP32 LCD 2 (GPIO 16/17) on Het's board"
+    }
   },
   "products": {
     "SKU-001": {"price": "3.29", "stock": 120, "description": "Organic whole milk from grass-fed herds, 1 litre. Keep refrigerated."},

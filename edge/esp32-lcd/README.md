@@ -117,6 +117,23 @@ entry in `DISPLAYS` an `addr`.
 
 The ESP32 only joins **2.4 GHz** Wi-Fi.
 
+## What the board tells the console
+
+Since firmware `esp32-lcd/2.0` (`FIRMWARE` in `main.py`) the board is a
+stateful device in the console, not a silent subscriber:
+
+- It **pings** the broker every 15 s. Without that the broker dropped the session
+  after 45 s and a phone hotspot's NAT forgot it, so the board was deaf for about a
+  minute at a time and a price approved in that minute showed up late.
+- When a live price arrives it draws the console's own layout (display name on
+  line 1, price and reason on line 2, the same `render_lines` the console uses)
+  and **confirms** it on `retail/shelf/{label}` with the publication id. The label
+  turns online in the console and the push is marked confirmed.
+- It sends a **heartbeat** per display every minute. Three missed beats and the
+  console marks the label offline; the next beat brings it back.
+- Both need a `"label"` in each `DISPLAYS` entry (the console's label id) and the
+  time from NTP, which the board fetches once Wi-Fi is up.
+
 ## Connecting to the hosted store
 
 The stack on Azure (`docs/CLOUD.md`) publishes its broker on port 1883 of
@@ -165,9 +182,9 @@ hardware and written down here yet.
 - **The display map is not authenticated.** Anyone who can reach the broker can
   publish it, as with prices (the broker allows anonymous clients). It is off unless
   `DYNAMIC_MAP = True`.
-- **No acknowledgement yet.** Publishing to `retail/shelf/{label_id}` after a
-  price is shown is an open decision (README, Open decisions). It needs all four
-  approvals because it changes `contracts/`, so it is not implemented here.
+- **Confirmations use the existing shelf contract.** The board publishes the
+  ShelfObservation shape from `contracts/shelf.schema.json` (the one the emulator
+  uses), so no contract changed.
 - **No TLS.** The hosted broker has a login and a read-only ACL for the labels, but the
   password crosses the internet in clear text; fine for a demo, not for a store.
 - The Heltec E213 e-ink label is a separate part with its own toolchain and does
