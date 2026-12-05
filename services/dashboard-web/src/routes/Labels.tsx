@@ -12,6 +12,7 @@ import { AddLabelsModal } from '../components/AddLabelsModal';
 import {
   Battery, Button, Donut, EmptyState, ErrorState, Pagination, SearchInput,
   SkeletonRows, StatusTag, Modal,
+  ProductCell,
 } from '../components/ui';
 import type { LocationNode } from '../lib/types';
 import s from './Labels.module.css';
@@ -383,7 +384,13 @@ export function Labels() {
                         </span>
                       </td>
                       <td className={s.td}>
-                        {row.product_name ?? <span className={s.none}>Not paired</span>}
+                        {row.product_name ? (
+                          <ProductCell url={row.image_url} name={row.product_name}>
+                            <span>{row.product_name}</span>
+                          </ProductCell>
+                        ) : (
+                          <span className={s.none}>Not paired</span>
+                        )}
                       </td>
                       <td className={s.td} title={row.location_path ?? undefined}>
                         <span className={s.mono}>{row.slot_code ?? '—'}</span>
@@ -436,12 +443,13 @@ export function Labels() {
       )}
 
       <p className={s.foot}>
-        A label&rsquo;s status is what this console last heard from it. E-ink tags
-        report what their glass shows at every check-in, so &ldquo;online&rdquo;
-        means it showed the current price and &ldquo;awaiting sync&rdquo; means it
-        hasn&rsquo;t yet. Emulated labels confirm a price only with a matching
-        publication identifier, price and rendered lines. A label with no tag or
-        emulator behind it never reports.
+        A label&rsquo;s status is what this console last heard from it. The Wi-Fi
+        LCD labels confirm each price the moment they draw it and send a heartbeat
+        every minute; three missed beats and the label is offline. E-ink tags report
+        what their glass shows at every check-in. &ldquo;Online&rdquo; means the
+        display showed the current price and &ldquo;awaiting sync&rdquo; means it
+        hasn&rsquo;t yet. Only displays that exist are listed here; nothing is
+        emulated unless the stack is configured to.
       </p>
 
       {adding && (

@@ -155,7 +155,7 @@ async def list_labels(
 
     rows = await db.fetch(
         f"""{cte}
-            SELECT l.*, p.name AS product_name, p.display_name,
+            SELECT l.*, p.name AS product_name, p.display_name, p.image_url,
                    loc.name AS location_name, loc.location_id,
                    lp.path AS location_path,
                    push.price AS last_price, push.published_at AS as_published_at,

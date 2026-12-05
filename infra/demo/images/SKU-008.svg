@@ -6,13 +6,7 @@
     </linearGradient>
   </defs>
   <rect width="480" height="360" rx="18" fill="url(#wash)"/>
-  <circle cx="240" cy="150" r="96" fill="#ffffff" fill-opacity="0.55"/>
-  <text x="240" y="186" text-anchor="middle" font-size="112"
+  <circle cx="240" cy="180" r="150" fill="#ffffff" fill-opacity="0.55" stroke="#245c2b" stroke-opacity="0.12" stroke-width="4"/>
+  <text x="240" y="262" text-anchor="middle" font-size="230"
         font-family="Segoe UI Emoji, Apple Color Emoji, Noto Color Emoji, sans-serif">🥬</text>
-  <text x="28" y="40" font-size="13" letter-spacing="1.5" fill="#245c2b" fill-opacity="0.7"
-        font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-weight="600">PRODUCE</text>
-  <text x="28" y="318" font-size="24" fill="#245c2b"
-        font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-weight="600">Baby Spinach 200g</text>
-  <text x="28" y="340" font-size="12" fill="#245c2b" fill-opacity="0.6"
-        font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif">SKU-008 · demo illustration</text>
 </svg>

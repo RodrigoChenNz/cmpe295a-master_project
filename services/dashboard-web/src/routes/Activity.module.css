@@ -50,7 +50,7 @@
 .td {
   padding: 11px 12px;
   border-bottom: 1px solid var(--divider);
-  vertical-align: top;
+  vertical-align: middle;
   font-size: var(--fs-body);
 }
 .td:first-child { padding-left: 18px; }

@@ -68,9 +68,10 @@ W, H = 480, 360
 
 
 def tile(sku: str, name: str, category: str, glyph: str) -> str:
+    """The picture alone. Wherever a product is shown, its name is printed next
+    to the picture, so the tile carries no text: the glyph fills it."""
     top, bottom, ink = PALETTE[category]
     label = html.escape(name, quote=True)
-    cat = html.escape(category, quote=True)
     return f"""<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}" role="img" aria-label="{label}">
   <defs>
     <linearGradient id="wash" x1="0" y1="0" x2="0" y2="1">
@@ -79,15 +80,9 @@ def tile(sku: str, name: str, category: str, glyph: str) -> str:
     </linearGradient>
   </defs>
   <rect width="{W}" height="{H}" rx="18" fill="url(#wash)"/>
-  <circle cx="{W // 2}" cy="150" r="96" fill="#ffffff" fill-opacity="0.55"/>
-  <text x="{W // 2}" y="186" text-anchor="middle" font-size="112"
+  <circle cx="{W // 2}" cy="{H // 2}" r="150" fill="#ffffff" fill-opacity="0.55" stroke="{ink}" stroke-opacity="0.12" stroke-width="4"/>
+  <text x="{W // 2}" y="{H // 2 + 82}" text-anchor="middle" font-size="230"
         font-family="Segoe UI Emoji, Apple Color Emoji, Noto Color Emoji, sans-serif">{glyph}</text>
-  <text x="28" y="40" font-size="13" letter-spacing="1.5" fill="{ink}" fill-opacity="0.7"
-        font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-weight="600">{cat.upper()}</text>
-  <text x="28" y="318" font-size="24" fill="{ink}"
-        font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-weight="600">{label}</text>
-  <text x="28" y="340" font-size="12" fill="{ink}" fill-opacity="0.6"
-        font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif">{sku} · demo illustration</text>
 </svg>
 """
 

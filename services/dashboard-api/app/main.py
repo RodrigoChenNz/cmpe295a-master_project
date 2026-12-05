@@ -18,6 +18,18 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+
+class NoCacheStatic(StaticFiles):
+    """Product pictures: always revalidate. Without a Cache-Control header a
+    browser keeps a picture for a tenth of its age (heuristic caching), so a
+    regenerated tile kept showing its old self for hours. The ETag makes the
+    revalidation a 304 when nothing changed."""
+
+    def file_response(self, *args, **kwargs):
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
 from . import auth, bus, cache, db, ingest, metrics, migrations, outbox
 from .config import settings
 from .ucp.router import router as ucp_router
@@ -183,7 +195,7 @@ app.add_route("/metrics", metrics.scrape, methods=["GET"])
 if commerce_demo.images_dir().is_dir():
     app.mount(
         "/static/products",
-        StaticFiles(directory=str(commerce_demo.images_dir())),
+        NoCacheStatic(directory=str(commerce_demo.images_dir())),
         name="product_images",
     )
 app.add_middleware(

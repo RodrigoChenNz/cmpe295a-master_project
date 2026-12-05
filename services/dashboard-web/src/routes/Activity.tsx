@@ -17,6 +17,7 @@ import { useDebounced, useResource } from '../lib/useStream';
 import { usePageChrome, useStreamEvents } from '../components/AppShell';
 import {
   Button, EmptyState, ErrorState, MoreMenu, Pagination, SearchInput, SkeletonRows, StatusTag,
+  ProductCell,
 } from '../components/ui';
 import s from './Activity.module.css';
 
@@ -178,9 +179,11 @@ export function Activity() {
                   <tr key={row.id}>
                     <td className={`${s.td} ${s.tsCell}`}>{dateTime(row.ts)}</td>
                     <td className={s.td}>
-                      <Link className={s.productLink} to={`/products/${row.product_id}`}>
-                        {row.product_name}
-                      </Link>
+                      <ProductCell url={row.image_url} name={row.product_name}>
+                        <Link className={s.productLink} to={`/products/${row.product_id}`}>
+                          {row.product_name}
+                        </Link>
+                      </ProductCell>
                     </td>
                     <td className={`${s.td} ${s.right} ${s.oldCell}`}>{money(row.old_price)}</td>
                     <td className={`${s.td} ${s.right} ${s.newCell}`}>{money(row.new_price)}</td>

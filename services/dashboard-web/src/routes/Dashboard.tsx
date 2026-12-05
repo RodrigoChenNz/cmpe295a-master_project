@@ -17,7 +17,7 @@ import { useResource } from '../lib/useStream';
 import { usePageChrome, useShell, useStreamEvents } from '../components/AppShell';
 import { levelPath } from '../lib/format';
 import type { Meta } from '../lib/types';
-import { Button, ErrorState, Sparkline, SkeletonRows, StatusTag } from '../components/ui';
+import { Button, ErrorState, ProductThumb, Sparkline, SkeletonRows, StatusTag } from '../components/ui';
 import s from './Dashboard.module.css';
 
 const RANGES = [7, 30, 90] as const;
@@ -223,6 +223,7 @@ export function Dashboard() {
                 key={`${row.product_id}-${row.ts}`}
               >
                 <span className={s.recentTime}>{timeOnly(row.ts)}</span>
+                <ProductThumb url={row.image_url} name={row.product_name} />
                 <span className={s.recentText}>
                   <span className={s.recentName}>{row.product_name}</span>
                   <span className={s.recentPrices}>
