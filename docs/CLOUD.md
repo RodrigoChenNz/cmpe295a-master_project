@@ -37,8 +37,8 @@ it: `tools/cloud/azure.sh ssh`, then `cat ~/shelfiq/.env`.
   `/ucp/...`, `/.well-known/...`, `/health` for buyers' agents.
 - `https://<host>/competitors/...` the mock competitor stores.
 - `mqtt://<host>:1883` for shelf labels, with a login (`shelf`, password
-  `MQTT_SHELF_PASSWORD` in `~/shelfiq/.env`) that can only read `retail/price/+`
-  and the display map. The services use a separate anonymous listener that stays
+  `MQTT_SHELF_PASSWORD` in `~/shelfiq/.env`) that can read `retail/price/+` and
+  the display map and write only its own `retail/shelf/{label}` reports. The services use a separate anonymous listener that stays
   inside the Docker network.
 - Not routed, so not public: `/metrics`, `/docs`, PostgreSQL, Redis, Grafana and
   Prometheus (reach them over `ssh -L` if needed).

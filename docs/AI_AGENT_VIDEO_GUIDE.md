@@ -101,8 +101,9 @@ A changed approval setting affects future proposals only; run a fresh review aft
    receives it. Only the physical shot establishes that a display changed.
 
 **Price Suggestions** (`/suggestions`) is another view of the same queue; do not
-approve the same decision in both places. A proposal can expire or go stale
-after another price change; refresh and choose a current one.
+approve the same decision in both places. A suggestion never lapses: it leaves
+the queue only when you decide on it, or when the agent proposes a different
+price for that product (the card then refreshes with the new one).
 
 ### What the seven review steps mean
 
