@@ -99,6 +99,12 @@ print('wrote .env (admin password and keys generated; read them with: tools/clou
 PY"
   echo "== building and starting the stack on the VM (first time: several minutes)"
   remote "cd ~/shelfiq/app && sudo docker compose --env-file .env $COMPOSE_FILES up -d --build --remove-orphans 2>&1 | tail -5"
+  # The broker copies its ACL and password file at container start, and Compose
+  # does not restart a container whose bind-mounted files merely changed, so a
+  # changed ACL only takes effect when the broker is recreated. Clients reconnect
+  # by themselves; prices queued meanwhile wait in the outbox.
+  echo "== recreating the broker so a changed ACL or login takes effect"
+  remote "cd ~/shelfiq/app && sudo docker compose --env-file .env $COMPOSE_FILES up -d --force-recreate --no-deps mosquitto 2>&1 | tail -1"
   echo "== waiting for the API"
   remote 'for i in $(seq 1 60); do curl -sf http://127.0.0.1:8000/health >/dev/null && break; sleep 5; done; curl -sf http://127.0.0.1:8000/health | head -c 120; echo'
   echo "== baseline reset + nightly run (over HTTPS: the session cookie is Secure-only)"
