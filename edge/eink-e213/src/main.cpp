@@ -87,11 +87,11 @@ static const bool VEXT_POWERS_RADIO = false;
 
 // Reported in every check-in: the version in the low six bits, the board in
 // the top two. The console shows it as "e213-4" or "wpaper-4".
-static const uint8_t FIRMWARE = 5 | (BOARD_CODE << 6);
+static const uint8_t FIRMWARE = 6 | (BOARD_CODE << 6);
 
 // The release, for people: top right of the "Not set up" screen. Bump it with
 // every release you flash, so a tag on the bench says what it is running.
-static const char *FIRMWARE_RELEASE = "v1.0.1";
+static const char *FIRMWARE_RELEASE = "v1.0.2";
 
 // Heltec has fitted this board with two panels that need different drivers:
 // LCMEN2R13EFC1 on the first boards, E0213A367 from V1.1 (mid 2025) onwards.
@@ -106,7 +106,7 @@ BaseDisplay *display = &panelV1_1;
 
 // Bump when the layout changes, so a reflashed label redraws even though what
 // it holds has not changed.
-static const int LAYOUT_VERSION = 6;
+static const int LAYOUT_VERSION = 7;
 static const int MARGIN = 6;
 
 static const uint32_t REPLY_WAIT_MS = 600;
@@ -204,9 +204,41 @@ static void fitText(const char *in, char *out, size_t n, int maxW) {
     strlcpy(out, "...", n);
 }
 
+// `in` over at most two lines: the first breaks at the last space that lets it
+// fit w1 (mid-word only when the first word alone is wider), the rest goes on
+// the second, cut with "..." to fit w2. l2 is "" when it all fits on one.
+static void wrapText(const char *in, char *l1, char *l2, size_t n, int w1, int w2) {
+    l2[0] = 0;
+    strlcpy(l1, in, n);
+    if (display->getTextWidth(l1) <= w1) return;
+    const int len = (int)strlen(in);
+    int cut = 0;
+    for (int i = 1; i < len; i++) {
+        if (in[i] != ' ') continue;
+        snprintf(l1, n, "%.*s", i, in);
+        if (display->getTextWidth(l1) > w1) break;
+        cut = i;
+    }
+    if (!cut) {
+        for (cut = 1; cut < len; cut++) {
+            snprintf(l1, n, "%.*s", cut + 1, in);
+            if (display->getTextWidth(l1) > w1) break;
+        }
+    }
+    int end = cut;
+    while (end > 0 && in[end - 1] == ' ') end--;
+    snprintf(l1, n, "%.*s", end, in);
+    const char *rest = in + cut;
+    while (*rest == ' ') rest++;
+    fitText(rest, l2, n, w2);
+}
+
 static void startFrame(bool inverted, uint16_t &fg) {
     display->clearMemory();
     display->landscape();
+    // Wrapping on, the library measures text wider than the panel as if it
+    // went on to a second line, too narrow, and fitText() would believe it.
+    display->setTextWrap(false);
     fg = inverted ? WHITE : BLACK;
     if (inverted) display->fillScreen(BLACK);
     display->setTextColor(fg);
@@ -277,29 +309,89 @@ static void money(char *out, size_t n, uint32_t cents) {
 
 // The layout, in panel pixels (250 x 122, landscape). The console's preview
 // (einkLabel.ts) uses the same numbers.
-static const int NAME_BASE = 15;      // FreeSansBold9pt
-static const int DETAILS_TOP = 21;    // built-in 6x8 font
-static const int PRICE_BASE = 64;     // FreeSansBold24pt, 18pt if it doesn't fit
-static const int WAS_BASE = 42;       // FreeSans9pt, struck through
-static const int BARS_TOP = 72;
-static const int BARS_HEIGHT = 32;
-static const int BARS_TEXT_TOP = 107;
+//
+//   name, bold, up to two lines          [SALE]
+//   $449.00  $499.00 (struck, on a sale)
+//            each
+//   extras, small, wrapped     ||||||||||||||
+//                              036000291452
+//
+// The price stays put whether the name takes one line or two, so prices line
+// up along a shelf.
+static const int NAME_BASE = 14;      // FreeSansBold9pt, first line
+static const int NAME_PITCH = 18;     // to the second line
+static const int PRICE_BASE = 74;     // FreeSansBold24pt, 18pt if it doesn't fit
+static const int WAS_BASE = 54;       // FreeSans9pt, struck through
+static const int EXTRAS_TOP = 84;     // built-in 6x8 font
+static const int EXTRAS_PITCH = 10;
+static const int EXTRAS_LINES = 4;
+// Bottom right, one pixel a module: an EAN-13 is 95 px wide.
+static const int BARS_TOP = 83;
+static const int BARS_HEIGHT = 29;
+static const int BARS_TEXT_TOP = 114;
+static const int BARS_QUIET_RIGHT = 7;  // EAN quiet zones, in modules
+static const int BARS_QUIET_LEFT = 11;
 static const int SALE_W = 30, SALE_H = 13;
+
+// Where the barcode starts, or the panel's width when there is none.
+static int barsLeft() {
+    const int n = assignment.barcodeModules;
+    return n ? display->width() - BARS_QUIET_RIGHT - n : display->width();
+}
 
 static void drawBarcode(uint16_t fg) {
     const int n = assignment.barcodeModules;
     if (!n) return;
-    const int W = display->width();
-    // Two pixels a module where it fits with its quiet zones (an EAN-13 does),
-    // so a scanner can read it; one otherwise.
-    const int scale = n * 2 + 2 * 9 * 2 <= W ? 2 : 1;
-    const int x0 = (W - n * scale) / 2;
+    const int x0 = barsLeft();
     for (int i = 0; i < n; i++)
         if (assignment.barcodeBars[i / 8] & (0x80 >> (i % 8)))
-            display->fillRect(x0 + i * scale, BARS_TOP, scale, BARS_HEIGHT, fg);
+            display->fillRect(x0 + i, BARS_TOP, 1, BARS_HEIGHT, fg);
     display->setFont(NULL);
-    display->setCursor((W - 6 * (int)strlen(assignment.barcodeText)) / 2, BARS_TEXT_TOP);
+    display->setCursor(x0 + (n - 6 * (int)strlen(assignment.barcodeText) + 1) / 2, BARS_TEXT_TOP);
     display->print(assignment.barcodeText);
+}
+
+// The extras under the price, left of the barcode, in the built-in font: as
+// many " | "-separated parts to a line as fit, a part split only when it is
+// too long for a line of its own.
+static void drawExtras() {
+    if (!*assignment.details) return;
+    const int right = assignment.barcodeModules ? barsLeft() - BARS_QUIET_LEFT : display->width() - MARGIN;
+    const int perLine = min((right - MARGIN + 1) / 6, LINK_DETAILS_LEN);
+    char line[LINK_DETAILS_LEN + 1] = "";
+    int row = 0;
+    auto flush = [&]() {
+        if (row < EXTRAS_LINES) {
+            display->setCursor(MARGIN, EXTRAS_TOP + row * EXTRAS_PITCH);
+            display->print(line);
+        }
+        row++;
+        line[0] = 0;
+    };
+    display->setFont(NULL);
+    const char *p = assignment.details;
+    while (*p) {
+        const char *sep = strstr(p, " | ");
+        int len = sep ? (int)(sep - p) : (int)strlen(p);
+        const int used = (int)strlen(line);
+        if (used && used + 3 + len <= perLine) {
+            snprintf(line + used, sizeof line - used, " | %.*s", len, p);
+        } else {
+            if (used) flush();
+            const char *q = p;
+            int left = len;
+            while (left > perLine) {
+                snprintf(line, sizeof line, "%.*s", perLine, q);
+                flush();
+                q += perLine;
+                left -= perLine;
+            }
+            snprintf(line, sizeof line, "%.*s", left, q);
+        }
+        p += len;
+        if (sep) p += 3;
+    }
+    if (*line) flush();
 }
 
 static void drawPrice(bool inverted) {
@@ -320,17 +412,14 @@ static void drawPrice(bool inverted) {
         display->setTextColor(fg);
     }
 
+    // The name, wrapped to a second line when it is too long; the first line
+    // leaves room for SALE.
+    char buf2[64];
     display->setFont(&FreeSansBold9pt7b);
-    fitText(*assignment.name ? assignment.name : assignment.product, buf, sizeof buf,
-            W - 2 * MARGIN - (sale ? SALE_W + 6 : 0));
+    wrapText(*assignment.name ? assignment.name : assignment.product, buf, buf2, sizeof buf,
+             W - 2 * MARGIN - (sale ? SALE_W + 6 : 0), W - 2 * MARGIN);
     line(NAME_BASE, buf);
-
-    if (*assignment.details) {
-        display->setFont(NULL);
-        fitText(assignment.details, buf, sizeof buf, W - 2 * MARGIN);
-        display->setCursor(MARGIN, DETAILS_TOP);
-        display->print(buf);
-    }
+    if (*buf2) line(NAME_BASE + NAME_PITCH, buf2);
 
     // The price large, and beside it the regular price struck through (on a
     // sale) above the unit.
@@ -357,6 +446,7 @@ static void drawPrice(bool inverted) {
         display->drawLine(sx - 1, WAS_BASE - 4, sx + ww, WAS_BASE - 4, fg);
     }
 
+    drawExtras();
     drawBarcode(fg);
     display->update();
 }
