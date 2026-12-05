@@ -34,9 +34,8 @@ counts and emulator status. Use **Shelf labels → Register label** for a new
 identifier, then pair it with a product on its detail page. A green label needs
 a matching render report, not just a successful broker publish.
 
-The default policy is explicitly `rule-v1`. It is a real deterministic policy
-used for integration, not a trained RL model. Configure a trained checkpoint to
-run DQN or DDPG. Default forecasts are a seasonal baseline; Prophet and LSTM
+The pricing policy is `rules-1.0`, a deterministic set of additive rules; there
+is no trained model. Default forecasts are a seasonal baseline; Prophet and LSTM
 are available in the experiment command, not silently substituted at runtime.
 
 `make software-down` stops the software stack and preserves its data.
@@ -44,49 +43,23 @@ are available in the experiment command, not silently substituted at runtime.
 and complete software modes requires stopping the current stack first. The
 old fake publisher must not run alongside the complete software workers.
 
-## Train and evaluate
+## Pricing policy and forecast comparison
+
+The pricing worker runs `rules-1.0`, five named rules whose dollar contributions
+add up to the proposed price (seasonality, competitor price, demand, inventory,
+owner limits, plus a rounding step to a price ending in 9). The explanation
+message is the computation itself, so no post-hoc attribution is needed. There
+is no learned pricing model in the system; see `retail/pricing.py`.
 
 ```sh
-make train
 make forecast
 ```
 
-Training exports `artifacts/dqn.zip` and `artifacts/ddpg.zip`, manifest JSON with
-model hashes, seeds and configuration, and episode monitor CSVs. Evaluation
-uses seeds 101–105, separate from the training seed 42, and identical exogenous
-random streams for each policy. It exports per-run `pricing.csv` and
-`summary.json`. Forecasting uses a chronological 106-day training / 14-day
-hold-out split and exports RMSE and WAPE for mean, seasonal, Prophet and LSTM.
-All generated data are synthetic and must be identified as such in the report.
-
-To use a trained model in the live software stack, set these in `.env` and
-restart `make software`:
-
-```dotenv
-PRICING_POLICY=dqn
-PRICING_MODEL=/srv/artifacts/dqn.zip
-```
-
-The policy path must exist. A missing or incompatible checkpoint stops the
-pricing worker rather than impersonating a learned policy with a fallback.
-Set `PRICING_POLICY=ddpg` and its corresponding checkpoint for continuous actions.
-The worker image contains SB3 and PyTorch. The research-only Prophet dependency
-is installed by the `forecast` extra for local experiments.
-
-The environment has six normalized features: inventory, competitor price,
-current price, forecast demand, weekday and time bucket. DQN selects one of five
-price deltas; DDPG selects a continuous delta in [-1, 1]. Bounds apply to both.
-The reward is profit minus 0.3 times absolute price movement and 0.5 times a
-synthetic churn proxy. Penalties activate after 50 warm-up episodes. The proxy
-is not observed customer churn and must not be reported as measured retention.
-Short training runs validate the pipeline; they do not establish convergence.
-
-Exact single-reference interventional Shapley values explain the actual bounded
-price function. Six features require 64 policy evaluations. The reference is
-recorded with the explanation, contributions are in USD, and their sum plus
-the base reconstructs the recommendation. There is no tree-model surrogate
-silently explaining an unrelated churn score. Overrides keep the original
-recommendation explanation separate from the manager's applied price.
+compares the mean and seasonal baselines on a chronological 106-day training /
+14-day hold-out split and exports RMSE and WAPE. Prophet (`pip install -e '.[forecast]'`)
+and the LSTM (`.[lstm]`, PyTorch) join the comparison when installed; neither is
+in the worker image. All generated data are synthetic and must be identified as
+such in the report.
 
 ## Demo acceptance
 
@@ -120,7 +93,7 @@ make smoke
 and 11883. Tests refuse to reset a database whose name does not end in `_test`.
 They cover duplicate delivery, ordering, expiry, stale references, concurrent
 approval, rollback, outbox retries, authorization and matching render contents.
-Real MQTT integration exercises rule, trained DQN and trained DDPG workers.
+Real MQTT integration exercises the rule-based pricing worker end to end.
 
 `make smoke` checks the running application using the account from `.env`.
 It submits an explanation before its proposal, approves through the signed-in
@@ -179,7 +152,7 @@ MQTT_CERT_FILE=secrets/certs/pricing.pem MQTT_KEY_FILE=secrets/certs/pricing.key
 Optional security integration tests:
 
 ```sh
-docker compose -f infra/docker-compose.tls-test.yml up -d
+docker compose -f infra/compose/docker-compose.tls-test.yml up -d
 TLS_TEST_PORT=18884 .venv/bin/python -m pytest -q tests/test_tls.py
 ```
 

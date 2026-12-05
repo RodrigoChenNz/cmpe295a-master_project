@@ -23,11 +23,11 @@ COMPOSE = [
     "--env-file",
     str(ENV),
     "-f",
-    "infra/docker-compose.deploy.yml",
+    "infra/compose/docker-compose.deploy.yml",
     "-f",
-    "infra/docker-compose.https-test.yml",
+    "infra/compose/docker-compose.https-test.yml",
     "-f",
-    "infra/docker-compose.public-demo.yml",
+    "infra/compose/docker-compose.public-demo.yml",
 ]
 
 

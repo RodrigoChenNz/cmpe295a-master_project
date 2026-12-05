@@ -49,28 +49,12 @@ PROD = [
 
 # label_id, product name, slot, status, last seen, rssi, bars, battery, firmware
 LAB = [
-    ['SHLF-0142', 'Organic Whole Milk 1L', 'A3-04', 'online', 12, -52, 94, '1.4.2'],
-    ['SHLF-0108', 'Sourdough Loaf 800g', 'B1-02', 'syncing', 60, -61, 88, '1.4.2'],
-    ['SHLF-0121', 'Free-Range Eggs 12pk', 'A2-11', 'online', 40, -49, 91, '1.4.2'],
-    ['SHLF-0117', 'Greek Yogurt 500g', 'A3-09', 'failed', 540, -78, 12, '1.3.9'],
-    ['SHLF-0134', 'Cherry Tomatoes 250g', 'C4-07', 'failed', 1320, -81, 46, '1.3.9'],
-    ['SHLF-0102', 'Salted Butter 250g', 'A1-06', 'offline', 25200, -95, 4, '1.3.9'],
-    ['SHLF-0166', 'Rye Crackers 200g', 'D3-08', 'offline', 39600, -95, 0, '1.3.9'],
-    ['SHLF-0151', 'Atlantic Salmon Fillet', 'E1-03', 'online', 18, -55, 77, '1.4.2'],
-    ['SHLF-0147', 'Gala Apples 1kg', 'C1-01', 'online', 120, -58, 83, '1.4.2'],
-    ['SHLF-0129', 'Baby Spinach 200g', 'C2-05', 'online', 180, -56, 86, '1.4.2'],
-    ['SHLF-0090', 'Arabica Coffee Beans 500g', 'D2-01', 'online', 60, -63, 79, '1.4.2'],
-    ['SHLF-0163', None, None, 'unassigned', 5, -58, 100, '1.4.2'],
-    ['SHLF-0210', '55" 4K Smart TV', 'F1-01', 'online', 30, -54, 88, '1.4.2'],
-    ['SHLF-0214', 'Wireless Earbuds Pro', 'F2-02', 'online', 60, -59, 92, '1.4.2'],
-    ['SHLF-0218', 'Bluetooth Speaker Mini', 'F2-03', 'failed', 840, -79, 38, '1.3.9'],
-    ['SHLF-0221', 'USB-C Charger 65W', 'F2-06', 'online', 120, -57, 85, '1.4.2'],
-    ['SHLF-0225', 'Robot Vacuum R30', 'F1-04', 'offline', 32400, -95, 2, '1.3.9'],
-    ['SHLF-0302', 'Merino Wool Jumper', 'G1-02', 'online', 50, -51, 90, '1.4.2'],
-    ['SHLF-0306', 'Cotton Oxford Shirt', 'G1-03', 'online', 180, -60, 81, '1.4.2'],
-    ['SHLF-0309', 'Selvedge Denim Jeans', 'G2-01', 'syncing', 40, -64, 87, '1.4.2'],
-    ['SHLF-0313', 'Quilted Winter Coat', 'G1-08', 'failed', 1560, -83, 29, '1.3.9'],
-    ['SHLF-0317', 'Canvas Trainers', 'G2-04', 'offline', 21600, -95, 7, '1.3.9'],
+    # Only displays that physically exist: the two 16x2 LCDs driven by the ESP32
+    # (edge/esp32-lcd). Nothing is known about them until the board reports, so
+    # they start offline with no signal, battery or firmware on record. Every other
+    # product shows "No label" until a real display is paired with it.
+    ['SHLF-0142', 'Organic Whole Milk 1L', 'A3-04', 'offline', None, None, None, None],
+    ['SHLF-0121', 'Free-Range Eggs 12pk', 'A2-11', 'offline', None, None, None, None],
 ]
 
 # product name, slot, category, current, suggested, rationale, confidence, reason_tag
@@ -369,23 +353,23 @@ VALUES (TRUE, 'SJSU Market', 'STORE-04', 'grocery', 'America/Los_Angeles', 'USD'
 
     # ── Shelf labels ─────────────────────────────────────────────────────────
     w('-- ── Shelf labels ────────────────────────────────────────────────────────────')
-    w('-- Every third label is a Heltec Vision Master E213 (e-ink, ESP32); the rest')
-    w('-- are 16x2 character LCDs. Firmware strings differ because the devices do.')
+    w('-- The two 16x2 LCDs on the ESP32 board (edge/esp32-lcd); e-ink tags are adopted')
+    w('-- from the console when a board is present. Offline until the device reports.')
     w('INSERT INTO shelf_labels (label_id, kind, product_id, slot_code, status,')
     w('                          last_seen_at, rssi_dbm, battery_pct, firmware, paired_at) VALUES')
     lab_rows = []
     label_kind: dict[str, str] = {}
-    for n, lab in enumerate(LAB):
+    for lab in LAB:
         lid, pname, slot, status, seen_s, rssi, batt, fw = lab
-        kind = 'eink' if n % 3 == 1 else 'lcd'
+        kind = 'lcd'
         label_kind[lid] = kind
-        firmware = ('e213-' + fw) if kind == 'eink' else fw
         pid = pid_by_name.get(pname) if pname else None
         paired = ts(NOW - timedelta(days=30)) if pid else 'NULL'
+        seen = ts(NOW - timedelta(seconds=seen_s)) if seen_s is not None else 'NULL'
         lab_rows.append(
             f'  ({q(lid)}, {q(kind)}, {q(pid)}, {q(slot)}, {q(status)},'
-            f' {ts(NOW - timedelta(seconds=seen_s))}, {rssi}, {batt},'
-            f' {q(firmware)}, {paired})'
+            f' {seen}, {"NULL" if rssi is None else rssi}, {"NULL" if batt is None else batt},'
+            f' {q(fw)}, {paired})'
         )
     w(',\n'.join(lab_rows) + ';\n')
 
@@ -402,10 +386,11 @@ VALUES (TRUE, 'SJSU Market', 'STORE-04', 'grocery', 'America/Los_Angeles', 'USD'
         w(',\n'.join(f'  ({q(pid)}, {q(loc)})' for pid, loc in placed))
         w(') AS v(product_id, location_id) WHERE p.product_id = v.product_id;\n')
 
-    w('INSERT INTO label_events (label_id, event_type, detail, ts) VALUES')
     ev_rows = []
     for lab in LAB:
         lid, _, _, status, seen_s, _, batt, fw = lab
+        if fw is None:
+            continue  # never reported: no connection, disconnection or battery to log
         ev_rows.append(
             f"  ({q(lid)}, 'connected', '{{\"firmware\": \"{fw}\"}}'::jsonb,"
             f' {ts(NOW - timedelta(days=30))})'
@@ -420,7 +405,9 @@ VALUES (TRUE, 'SJSU Market', 'STORE-04', 'grocery', 'America/Los_Angeles', 'USD'
                 f"  ({q(lid)}, 'battery_low', '{{\"battery_pct\": {batt}}}'::jsonb,"
                 f' {ts(NOW - timedelta(hours=6))})'
             )
-    w(',\n'.join(ev_rows) + ';\n')
+    if ev_rows:
+        w('INSERT INTO label_events (label_id, event_type, detail, ts) VALUES')
+        w(',\n'.join(ev_rows) + ';\n')
 
     # ── Price history ────────────────────────────────────────────────────────
     w('-- ── Price history ───────────────────────────────────────────────────────────')
@@ -490,10 +477,11 @@ VALUES (TRUE, 'SJSU Market', 'STORE-04', 'grocery', 'America/Los_Angeles', 'USD'
         settled = 'NULL' if result == 'pending' else ts(when + timedelta(seconds=9))
         prod = prod_by_name[pname]
         line2 = f'${new}'.ljust(9)[:9] + ('WAS ' + str(old))[:7] if new < old else f'${new}'
-        push_rows.append(
-            f'  ({q(lid)}, {q(pid)}, {q(did)}, {new}, {q(prod[1][:16])},'
-            f' {q(line2[:16])}, {q(result)}, {ts(when + timedelta(seconds=2))}, {settled})'
-        )
+        if lid in label_kind:  # a push needs a label that exists
+            push_rows.append(
+                f'  ({q(lid)}, {q(pid)}, {q(did)}, {new}, {q(prod[1][:16])},'
+                f' {q(line2[:16])}, {q(result)}, {ts(when + timedelta(seconds=2))}, {settled})'
+            )
         audit_rows.append(
             f"  ('proposal_received', {q(pid)}, {q(did)}, 'stub-0.1', '{{}}'::jsonb,"
             f' {ts(when - timedelta(minutes=8))})'
@@ -605,7 +593,7 @@ CREATE TABLE sample_data_marker (
     seeded_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 INSERT INTO sample_data_marker (id, note) VALUES
-  (TRUE, 'Catalogue, labels, suggestions and decisions are the design prototype''s sample data. Price history is synthesised.');
+  (TRUE, 'Catalogue, suggestions and price history are synthesised sample data until the first demo reset (Commerce > Platform > Reset demo, or python tools/dev.py reset).');
 
 COMMIT;""")
 

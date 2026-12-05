@@ -1,0 +1,57 @@
+{
+  "_comment": "The booth starting point. POST /api/demo/reset puts the store back to exactly this: every product online at these prices and stock levels, all orders, offers, decisions, runs and wallets cleared. Stock levels tell a story against the simulator's demand per category: the sourdough, eggs and salmon are nearly out (reorder suggestions), the TV and the linen summer dress are overstocked (markdown pressure). Labels: only displays that physically exist are listed; the reset pairs them and removes placeholder labels that no device has ever claimed (adopted e-ink tags, which carry a device id, stay).",
+  "store": {
+    "commerce_enabled": true,
+    "nightly_enabled": false,
+    "price_delivery_mode": "immediate",
+    "shipping_minor": 500,
+    "tax_bps": 0,
+    "demo_wallet_minor": 50000
+  },
+  "supplier": {
+    "name": "Demo supplier (simulated)",
+    "lead_time_days": 3
+  },
+  "labels": {
+    "SHLF-0142": {
+      "kind": "lcd",
+      "product_id": "SKU-001",
+      "slot_code": "A3-04",
+      "note": "ESP32 LCD 1 (GPIO 21/22) on Het's board"
+    },
+    "SHLF-0121": {
+      "kind": "lcd",
+      "product_id": "SKU-003",
+      "slot_code": "A2-11",
+      "note": "ESP32 LCD 2 (GPIO 16/17) on Het's board"
+    }
+  },
+  "products": {
+    "SKU-001": {"price": "3.29", "stock": 120, "description": "Organic whole milk from grass-fed herds, 1 litre. Keep refrigerated."},
+    "SKU-002": {"price": "3.89", "stock": 6, "description": "Slow-fermented sourdough loaf, 800 g, baked this morning."},
+    "SKU-003": {"price": "5.79", "stock": 8, "description": "Twelve free-range eggs, large, from a local farm."},
+    "SKU-004": {"price": "2.79", "stock": 140, "description": "Sweet cherry tomatoes on the vine, 250 g punnet."},
+    "SKU-005": {"price": "12.09", "stock": 70, "description": "Whole arabica coffee beans, medium roast, 500 g bag."},
+    "SKU-006": {"price": "3.49", "stock": 110, "description": "Thick strained Greek yogurt, 500 g tub, 5% fat."},
+    "SKU-007": {"price": "11.79", "stock": 12, "description": "Fresh Atlantic salmon fillet, skin on, about 300 g."},
+    "SKU-008": {"price": "2.39", "stock": 150, "description": "Washed baby spinach leaves, 200 g, ready to eat."},
+    "SKU-009": {"price": "3.09", "stock": 130, "description": "Salted dairy butter, 250 g block."},
+    "SKU-010": {"price": "2.95", "stock": 160, "description": "Crisp Gala apples, 1 kg bag."},
+    "SKU-011": {"price": "1.79", "stock": 90, "description": "Crunchy rye crackers, 200 g, great with cheese."},
+    "SKU-012": {"price": "3.29", "stock": 85, "description": "Whole-grain rolled oats, 1 kg, for porridge and baking."},
+    "SKU-013": {"price": "4.89", "stock": 100, "description": "Mature cheddar, 400 g block, aged twelve months."},
+    "SKU-014": {"price": "1.39", "stock": 170, "description": "Fresh carrots, 1 kg bag."},
+    "SKU-015": {"price": "449.00", "stock": 240, "description": "55-inch 4K smart TV with HDR, three HDMI ports and built-in streaming apps."},
+    "SKU-016": {"price": "129.00", "stock": 30, "description": "Wireless earbuds with active noise cancelling and a charging case, 30 hours total."},
+    "SKU-017": {"price": "59.99", "stock": 35, "description": "Compact Bluetooth speaker, water resistant, 12 hours of playback."},
+    "SKU-018": {"price": "34.50", "stock": 60, "description": "65 W USB-C charger, folding plug, charges laptops and phones."},
+    "SKU-019": {"price": "299.00", "stock": 20, "description": "Robot vacuum R30 with room mapping, app control and self-charging dock."},
+    "SKU-020": {"price": "89.00", "stock": 25, "description": "Smart doorbell camera, 1080p, two-way talk, works over Wi-Fi."},
+    "SKU-021": {"price": "79.99", "stock": 45, "description": "Merino wool jumper, crew neck, machine washable."},
+    "SKU-022": {"price": "44.50", "stock": 60, "description": "Cotton Oxford shirt, button-down collar, regular fit."},
+    "SKU-023": {"price": "98.00", "stock": 50, "description": "Selvedge denim jeans, straight leg, 14 oz raw denim."},
+    "SKU-024": {"price": "159.00", "stock": 40, "description": "Quilted winter coat, recycled fill, water-repellent shell."},
+    "SKU-025": {"price": "54.99", "stock": 70, "description": "Canvas trainers with a vulcanised rubber sole."},
+    "SKU-026": {"price": "68.00", "stock": 150, "description": "Linen summer dress, midi length, relaxed fit."}
+  }
+}

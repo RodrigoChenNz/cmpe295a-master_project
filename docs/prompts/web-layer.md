@@ -281,7 +281,7 @@ that is left to expire.
 ## Non-negotiable constraints
 
 - **`docker compose up` from a clean clone must bring up mosquitto, postgres and the API with
-  no manual setup step.** Add the compose file at `infra/docker-compose.yml`.
+  no manual setup step.** Add the compose file at `infra/compose/docker-compose.yml`.
 - No external paid APIs. No SerpAPI, no live scraping — competitor prices arrive over MQTT from
   another team member's service. The fake publisher covers development.
 - Never commit `node_modules/`, `dist/`, `__pycache__/`, `.venv/`, or `.env`. Write
@@ -296,7 +296,7 @@ that is left to expire.
 
 Do not build these in parallel. Each step must run before the next begins.
 
-1. `infra/docker-compose.yml` with mosquitto + postgres. Both already written and verified —
+1. `infra/compose/docker-compose.yml` with mosquitto + postgres. Both already written and verified —
    confirm `make up` works and the schema applies.
 2. `tools/fake_publisher.py` emitting proposals. Verify with `mosquitto_sub`.
 3. API: MQTT subscriber + Pydantic validation, logging received proposals. No DB yet.

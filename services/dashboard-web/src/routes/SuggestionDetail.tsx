@@ -16,14 +16,12 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { api, ApiError } from '../lib/api';
-import {
-  countdown, dateTime, money, pct, pctPlain, relative, isManagerRole,
-} from '../lib/format';
+import { money, pct, pctPlain, relative, isManagerRole } from '../lib/format';
 import { useResource } from '../lib/useStream';
 import { usePageChrome, useShell, useStreamEvents } from '../components/AppShell';
 import { ShelfDisplay } from '../components/ShelfDisplay';
 import {
-  Button, ErrorState, PriceHistoryChart, ShapLadder, SkeletonRows, StatusTag,
+  Button, ErrorState, PriceHistoryChart, ProductThumb, ShapLadder, SkeletonRows, StatusTag,
 } from '../components/ui';
 import s from './SuggestionDetail.module.css';
 
@@ -68,7 +66,6 @@ export function SuggestionDetail() {
 
   const { price_history, earlier_decisions, category_rules } = res.data;
   const manualDiffers = manual !== '' && manual !== sug.proposed_price;
-  const remaining = countdown(sug.expires_at);
 
   /* The e-ink label shows a struck-through "was" price and a REDUCED tag. Both
    * are claims about the change, so they appear only on a markdown — an
@@ -125,6 +122,7 @@ export function SuggestionDetail() {
             </span>
           </div>
 
+          {sug.headline && <p className={s.headline}>{sug.headline}</p>}
           <p className={s.prose}>{sug.why.text}</p>
 
           {sug.why.source === 'composed' && (
@@ -182,19 +180,6 @@ export function SuggestionDetail() {
               }
               tone={belowFloor ? 'bad' : undefined}
             />
-            <Input
-              label="Confidence"
-              value={
-                sug.confidence_reported && sug.agent_confidence !== null
-                  ? `${Math.round(sug.agent_confidence * 100)}%`
-                  : '—'
-              }
-              note={
-                sug.confidence_reported
-                  ? 'As the agent reported it'
-                  : 'The agent reported none'
-              }
-            />
           </dl>
         </section>
 
@@ -212,6 +197,13 @@ export function SuggestionDetail() {
       {/* ── Decision column ───────────────────────────────────────────── */}
       <aside className={s.sideCol}>
         <section className={`card ${s.decide}`}>
+          <div className={s.identity}>
+            <ProductThumb url={sug.image_url} name={sug.name} size="lg" />
+            <span className={s.identityText}>
+              <strong>{sug.name}</strong>
+              <span className={s.mono}>{sug.sku ?? sug.product_id}</span>
+            </span>
+          </div>
           <div className={s.prices}>
             <span className={s.priceBlock}>
               <span className="monoLabel">Current</span>
@@ -256,9 +248,6 @@ export function SuggestionDetail() {
               ) : (
                 <span className={s.noLabel}>No label paired — nothing to update</span>
               )}
-            </Fact>
-            <Fact label="Lapses">
-              {remaining ? `in ${remaining} (${dateTime(sug.expires_at)})` : 'Already lapsed'}
             </Fact>
           </dl>
 

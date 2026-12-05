@@ -2,7 +2,7 @@
 
 import asyncio
 import contextlib
-import hashlib
+import json
 import logging
 import os
 from datetime import datetime, timedelta, timezone
@@ -11,14 +11,16 @@ from uuid import uuid4
 
 import aiomqtt
 import asyncpg
+import httpx
 import numpy as np
 
+from .calendar import season_factor
 from .contracts import dumps, loads, validate
 from .mqtt import options
 from .device import DisplayStore
-from .explain import explain_price
+from .explain import explanation, headline, rationale, reason_tag
 from .forecasting import inventory_estimate
-from .pricing import PricingPolicy, observation
+from .pricing import RulePolicy
 
 log = logging.getLogger("shelfiq.workers")
 
@@ -37,27 +39,63 @@ async def publish(client, family, p, *, retain=False, qos=1, key=None):
     await client.publish(f"retail/{family}/{key}", dumps(p), qos=qos, retain=retain)
 
 
+async def competitor_prices(http):
+    """Lowest available competitor price per SKU from the mock stores, if configured."""
+    url = os.getenv("COMPETITORS_URL", "").rstrip("/")
+    if not url or http is None:
+        return {}
+    try:
+        response = await http.get(url + "/prices", timeout=5)
+        response.raise_for_status()
+        quotes = response.json()["prices"]
+    except Exception as exc:  # noqa: BLE001 - the simulator must keep running
+        log.warning("competitor prices unavailable (%s); using synthetic offsets", exc)
+        return {}
+    return {
+        sku: min(q["price_minor"] for q in offers if q["available"]) / 100
+        for sku, offers in quotes.items()
+        if any(q["available"] for q in offers)
+    }
+
+
+# Typical units sold per day by category: groceries turn over fast, a TV does not.
+BASE_DEMAND = {
+    "Dairy": 16,
+    "Bakery": 14,
+    "Produce": 20,
+    "Pantry": 8,
+    "Seafood": 5,
+    "Electronics": 2,
+    "Clothing": 4,
+}
+
+
 async def simulator(client, pool):
     seed = int(os.getenv("SIM_SEED", "42"))
     rng = np.random.default_rng(seed)
     histories = {}
     tick = 0
+    http = httpx.AsyncClient()
     while True:
-        rows = await pool.fetch("""SELECT p.product_id,p.unit_cost,p.stock_on_hand,ph.price,(SELECT (commerce_enabled OR inventory_ledger_enabled) FROM store_settings WHERE id) AS commerce_enabled
+        rows = await pool.fetch("""SELECT p.product_id,p.category,p.unit_cost,p.stock_on_hand,ph.price,(SELECT (commerce_enabled OR inventory_ledger_enabled) FROM store_settings WHERE id) AS commerce_enabled
             FROM products p JOIN LATERAL(SELECT price FROM price_history WHERE product_id=p.product_id ORDER BY id DESC LIMIT 1) ph ON TRUE ORDER BY p.product_id""")
+        market = await competitor_prices(http)
         for row in rows:
             cost = float(row["unit_cost"])
             if cost <= 0:
                 continue
             sku = row["product_id"]
+            base = BASE_DEMAND.get(row["category"], 10)
             history = histories.setdefault(
-                sku, list(np.maximum(0, rng.normal(18, 3, 28)).round(0))
+                sku, list(np.maximum(0, rng.normal(base, 0.2 * base, 28)).round(0))
             )
+            season, _ = season_factor(row["category"])
             sold = max(
                 0,
                 int(
                     round(
-                        18 * (1 + 0.2 * np.sin(tick * 2 * np.pi / 7)) + rng.normal(0, 2)
+                        base * season * (1 + 0.2 * np.sin(tick * 2 * np.pi / 7))
+                        + rng.normal(0, 0.15 * base)
                     )
                 ),
             )
@@ -79,9 +117,8 @@ async def simulator(client, pool):
                 ts=now().isoformat(),
                 unit_cost=cost,
                 current_price=float(row["price"]),
-                competitor_price=round(
-                    float(row["price"]) * (1 + rng.uniform(-0.03, 0.03)), 2
-                ),
+                competitor_price=market.get(sku)
+                or round(float(row["price"]) * (1 + rng.uniform(-0.03, 0.03)), 2),
                 units_on_hand=stock,
                 day_of_week=tick % 7,
                 time_of_day_bucket=tick % 4,
@@ -123,18 +160,24 @@ async def forecaster(client):
 
 
 async def live_pricing(client, pool=None):
-    algorithm = os.getenv("PRICING_POLICY", "rule")
-    path = os.getenv("PRICING_MODEL")
-    policy = PricingPolicy(algorithm, path)
-    version = (
-        algorithm
-        + "-"
-        + (hashlib.sha256(Path(path).read_bytes()).hexdigest()[:12] if path else "v1")
-    )
+    policy = RulePolicy()
+    version = RulePolicy.version
     states = {}
     forecasts = {}
     policies = {}
     processed = {}
+    categories = {}
+
+    async def category_of(sku):
+        """The product's category, for the headline (perishables spoil)."""
+        if pool is None:
+            return None
+        if sku not in categories:
+            categories[sku] = await pool.fetchval(
+                "SELECT category FROM products WHERE product_id=$1", sku
+            )
+        return categories[sku]
+
     for topic in [
         "retail/state/+",
         "retail/inventory/+",
@@ -178,7 +221,7 @@ async def live_pricing(client, pool=None):
                 continue
             if pool and await pool.fetchval(
                 """SELECT EXISTS(SELECT 1 FROM agent_price_jobs j JOIN proposals p USING(decision_id)
-                WHERE j.product_id=$1 AND p.status='pending' AND p.expires_at>now())""",
+                WHERE j.product_id=$1 AND p.status='pending')""",
                 sku,
             ):
                 continue
@@ -186,49 +229,66 @@ async def live_pricing(client, pool=None):
             limits = policies.get(sku, {})
             lo = float(limits.get("min_price", cost * 1.05))
             hi = float(limits.get("max_price", cost * 1.9))
-            obs = observation(state, fc.get("forecast_daily"))
-            amount = policy.price(obs, cost=cost, minimum=lo, maximum=hi)
-            base, shap = await asyncio.to_thread(
-                explain_price, policy, obs, cost=cost, minimum=lo, maximum=hi
+            result = policy.propose(
+                state,
+                cost=cost,
+                minimum=lo,
+                maximum=hi,
+                forecast_daily=fc.get("forecast_daily"),
+                dead_stock_risk=fc.get("dead_stock_risk"),
             )
             identifier = str(uuid4())
             timestamp = now()
-            top = shap[0]["feature"].replace("_", " ")
             proposal = dict(
                 product_id=sku,
                 decision_id=identifier,
                 current_price=float(state["current_price"]),
-                proposed_price=amount,
+                proposed_price=float(result.price),
                 currency="USD",
-                reason_tag="Policy proposal",
+                reason_tag=reason_tag(result),
+                headline=headline(result, category=await category_of(sku)),
                 agent_version=version,
                 ts=timestamp.isoformat(),
-                expires_at=(
-                    timestamp + timedelta(seconds=int(os.getenv("PROPOSAL_TTL", "300")))
-                ).isoformat(),
-                rationale=f"{algorithm.upper()} recommendation. Largest price contribution: {top}. Demand forecast uses {fc['model_version']}.",
-            )
-            explanation = dict(
-                product_id=sku,
-                decision_id=identifier,
-                base_value=base,
-                shap=shap,
-                ts=timestamp.isoformat(),
-                method="exact_interventional_single_reference_shapley",
-                target="proposed_price_usd",
-                reference=[0.5, 0.65, 0.65, 0.45, 0.5, 0.5],
+                # Suggestions do not lapse: a manager reviews them when there is
+                # time. The contract still wants an expiry, so it is far away.
+                expires_at=(timestamp + timedelta(days=365)).isoformat(),
+                rationale=rationale(
+                    result, note=f"Demand forecast uses {fc['model_version']}."
+                ),
             )
             await publish(client, "proposal", proposal)
-            await publish(client, "explain", explanation)
+            await publish(
+                client,
+                "explain",
+                dict(
+                    product_id=sku,
+                    decision_id=identifier,
+                    ts=timestamp.isoformat(),
+                    **explanation(result),
+                ),
+            )
             processed[sku] = state["state_id"]
             touch("pricing")
         except Exception:
             log.exception("Pricing input rejected")
 
 
+def emulated_labels():
+    """Which labels the emulator stands in for. EMULATE_LABELS is '*' (every paired
+    label: the default, for software-only stacks and the tests), a comma-separated
+    list of label ids, or empty for none. A stack with real displays attached runs
+    it empty: an emulator answering for a physical label would make the console
+    report a shelf as online and confirmed when nothing on the shelf changed."""
+    raw = os.getenv("EMULATE_LABELS", "*").strip()
+    return None if raw == "*" else {x.strip() for x in raw.split(",") if x.strip()}
+
+
 async def device(client, pool):
     store = DisplayStore(os.getenv("DEVICE_STATE", "artifacts/device.sqlite3"))
+    allowed = emulated_labels()
+    mine = lambda label_id: allowed is None or label_id in allowed  # noqa: E731
     await client.subscribe("retail/price/+", qos=1)
+    log.info("device emulator stands in for %s", "every paired label" if allowed is None else (sorted(allowed) or "no label"))
 
     async def heartbeats():
         while True:
@@ -236,6 +296,8 @@ async def device(client, pool):
                 "SELECT label_id,product_id FROM shelf_labels WHERE product_id IS NOT NULL"
             )
             for row in rows:
+                if not mine(row["label_id"]):
+                    continue
                 await publish(
                     client,
                     "shelf",
@@ -254,6 +316,8 @@ async def device(client, pool):
             # Re-ack durable state after reconnect; the API verifies current binding,
             # publication and exact content before accepting any confirmation.
             for state in store.all():
+                if not mine(state["label_id"]):
+                    continue
                 state["ts"] = now().isoformat()
                 await publish(client, "shelf", state, key=state["label_id"])
             touch("device")
@@ -271,6 +335,8 @@ async def device(client, pool):
                     p["product_id"],
                 )
                 for label in labels:
+                    if not mine(label["label_id"]):
+                        continue
                     state = store.receive(label["label_id"], p)
                     await publish(client, "shelf", state, key=label["label_id"])
                 touch("device")
@@ -324,17 +390,7 @@ async def run(role):
 
 
 async def nightly_price_jobs(client, pool):
-    import json
-    from .pricing import FeedbackAdjustedPolicy
-
-    algorithm = os.getenv("PRICING_POLICY", "rule")
-    path = os.getenv("PRICING_MODEL")
-    policy = PricingPolicy(algorithm, path)
-    version = (
-        algorithm
-        + "-"
-        + (hashlib.sha256(Path(path).read_bytes()).hexdigest()[:12] if path else "v1")
-    )
+    version = RulePolicy.version
     while True:
         async with pool.acquire() as conn:
             async with conn.transaction():
@@ -350,19 +406,16 @@ async def nightly_price_jobs(client, pool):
                             if isinstance(job["payload"], str)
                             else job["payload"]
                         )
-                        shaped = FeedbackAdjustedPolicy(
-                            policy, payload["feedback_penalty"]
-                        )
                         state = payload["state"]
-                        obs = observation(state)
-                        options = dict(
+                        damping = float(payload.get("feedback_penalty", 0))
+                        result = RulePolicy(damping=damping).propose(
+                            state,
                             cost=float(state["unit_cost"]),
                             minimum=payload["minimum"],
                             maximum=payload["maximum"],
-                        )
-                        amount = shaped.price(obs, **options)
-                        base, shap = await asyncio.to_thread(
-                            explain_price, shaped, obs, **options
+                            forecast_daily=payload.get("forecast_daily"),
+                            dead_stock_risk=payload.get("dead_stock_risk"),
+                            season=payload.get("season", 1.0),
                         )
                         did = str(job["decision_id"])
                         if "proposal_ts" not in payload:
@@ -373,30 +426,39 @@ async def nightly_price_jobs(client, pool):
                                 json.dumps(payload),
                             )
                         ts = datetime.fromisoformat(payload["proposal_ts"])
+                        note = (
+                            f"Nightly review; the owner's past verdicts damp the signal rules by {damping:.0%}."
+                            if damping
+                            else "Nightly review."
+                        )
                         proposal = dict(
                             product_id=job["product_id"],
                             decision_id=did,
                             current_price=float(state["current_price"]),
-                            proposed_price=amount,
+                            proposed_price=float(result.price),
                             currency="USD",
-                            reason_tag="Nightly review",
-                            agent_version=version + "-feedback-v1",
+                            reason_tag=reason_tag(result),
+                            headline=headline(
+                                result,
+                                category=payload.get("category"),
+                                events=payload.get("season_events"),
+                            ),
+                            agent_version=version + "-feedback",
                             ts=ts.isoformat(),
-                            expires_at=(ts + timedelta(hours=24)).isoformat(),
-                            rationale=f"Nightly {algorithm.upper()} price recommendation with a fixed human-feedback damping penalty of {payload['feedback_penalty']:.2f}. Model checkpoint weights are unchanged.",
-                        )
-                        explanation = dict(
-                            product_id=job["product_id"],
-                            decision_id=did,
-                            base_value=base,
-                            shap=shap,
-                            ts=ts.isoformat(),
-                            method="exact_interventional_single_reference_shapley",
-                            target="proposed_price_usd",
-                            reference=[0.5, 0.65, 0.65, 0.45, 0.5, 0.5],
+                            expires_at=(ts + timedelta(days=365)).isoformat(),  # never lapses
+                            rationale=rationale(result, note=note),
                         )
                         await publish(client, "proposal", proposal)
-                        await publish(client, "explain", explanation)
+                        await publish(
+                            client,
+                            "explain",
+                            dict(
+                                product_id=job["product_id"],
+                                decision_id=did,
+                                ts=ts.isoformat(),
+                                **explanation(result),
+                            ),
+                        )
                         await conn.execute(
                             "UPDATE agent_price_jobs SET sent_at=now() WHERE job_id=$1",
                             job["job_id"],
@@ -405,13 +467,7 @@ async def nightly_price_jobs(client, pool):
 
 
 async def worker_liveness(pool, role):
-    algorithm = os.getenv("PRICING_POLICY", "rule")
-    path = os.getenv("PRICING_MODEL")
-    version = (
-        algorithm
-        + "-"
-        + (hashlib.sha256(Path(path).read_bytes()).hexdigest()[:12] if path else "v1")
-    )
+    version = RulePolicy.version
     while True:
         await pool.execute(
             "INSERT INTO worker_heartbeats(role,last_seen,model_version) VALUES($1,now(),$2) ON CONFLICT(role) DO UPDATE SET last_seen=now(),model_version=$2",

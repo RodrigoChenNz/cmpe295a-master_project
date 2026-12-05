@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="360" viewBox="0 0 480 360" role="img" aria-label="Merino Wool Jumper">
+  <defs>
+    <linearGradient id="wash" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f7ecf1"/>
+      <stop offset="1" stop-color="#ead0dc"/>
+    </linearGradient>
+  </defs>
+  <rect width="480" height="360" rx="18" fill="url(#wash)"/>
+  <circle cx="240" cy="180" r="150" fill="#ffffff" fill-opacity="0.55" stroke="#5c2a44" stroke-opacity="0.12" stroke-width="4"/>
+  <text x="240" y="262" text-anchor="middle" font-size="230"
+        font-family="Segoe UI Emoji, Apple Color Emoji, Noto Color Emoji, sans-serif">🧶</text>
+</svg>

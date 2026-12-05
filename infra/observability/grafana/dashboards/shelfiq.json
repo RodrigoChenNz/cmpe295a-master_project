@@ -1,0 +1,98 @@
+{
+  "uid": "shelfiq-platform",
+  "title": "ShelfIQ platform",
+  "tags": ["shelfiq"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "5s",
+  "time": {"from": "now-15m", "to": "now"},
+  "panels": [
+    {
+      "id": 1, "type": "stat", "title": "Requests / s",
+      "gridPos": {"x": 0, "y": 0, "w": 6, "h": 4},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [{"expr": "sum(rate(shelfiq_http_requests_total[30s]))", "refId": "A"}],
+      "fieldConfig": {"defaults": {"unit": "reqps", "decimals": 1}}
+    },
+    {
+      "id": 2, "type": "stat", "title": "p95 latency",
+      "gridPos": {"x": 6, "y": 0, "w": 6, "h": 4},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [{"expr": "histogram_quantile(0.95, sum(rate(shelfiq_http_request_seconds_bucket[1m])) by (le))", "refId": "A"}],
+      "fieldConfig": {"defaults": {"unit": "s", "decimals": 3, "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "orange", "value": 0.25}, {"color": "red", "value": 1}]}}}
+    },
+    {
+      "id": 3, "type": "stat", "title": "Ingest queue depth",
+      "gridPos": {"x": 12, "y": 0, "w": 6, "h": 4},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [{"expr": "shelfiq_ingest_queue_depth", "refId": "A"}],
+      "fieldConfig": {"defaults": {"thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "orange", "value": 100}, {"color": "red", "value": 400}]}}}
+    },
+    {
+      "id": 4, "type": "stat", "title": "Outbox pending",
+      "gridPos": {"x": 18, "y": 0, "w": 6, "h": 4},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [{"expr": "shelfiq_outbox_pending", "refId": "A"}],
+      "fieldConfig": {"defaults": {"thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "orange", "value": 20}, {"color": "red", "value": 200}]}}}
+    },
+    {
+      "id": 5, "type": "timeseries", "title": "HTTP latency by route (p95)",
+      "gridPos": {"x": 0, "y": 4, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [{"expr": "histogram_quantile(0.95, sum(rate(shelfiq_http_request_seconds_bucket[1m])) by (le, route))", "legendFormat": "{{route}}", "refId": "A"}],
+      "fieldConfig": {"defaults": {"unit": "s"}}
+    },
+    {
+      "id": 6, "type": "timeseries", "title": "Requests / s by status",
+      "gridPos": {"x": 12, "y": 4, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [{"expr": "sum(rate(shelfiq_http_requests_total[30s])) by (status)", "legendFormat": "{{status}}", "refId": "A"}],
+      "fieldConfig": {"defaults": {"unit": "reqps"}}
+    },
+    {
+      "id": 7, "type": "timeseries", "title": "MQTT ingest: wait and handle time (p95)",
+      "gridPos": {"x": 0, "y": 12, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {"expr": "histogram_quantile(0.95, sum(rate(shelfiq_ingest_queue_wait_seconds_bucket[1m])) by (le))", "legendFormat": "queue wait", "refId": "A"},
+        {"expr": "histogram_quantile(0.95, sum(rate(shelfiq_ingest_handle_seconds_bucket[1m])) by (le))", "legendFormat": "handle", "refId": "B"}
+      ],
+      "fieldConfig": {"defaults": {"unit": "s"}}
+    },
+    {
+      "id": 8, "type": "timeseries", "title": "Ingest messages / s and queue depth",
+      "gridPos": {"x": 12, "y": 12, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {"expr": "sum(rate(shelfiq_ingest_handle_seconds_count[30s]))", "legendFormat": "handled / s", "refId": "A"},
+        {"expr": "shelfiq_ingest_queue_depth", "legendFormat": "queue depth", "refId": "B"}
+      ]
+    },
+    {
+      "id": 9, "type": "timeseries", "title": "Read cache hit rate",
+      "gridPos": {"x": 0, "y": 20, "w": 8, "h": 7},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [{"expr": "sum(rate(shelfiq_cache_requests_total{result=\"hit\"}[1m])) / clamp_min(sum(rate(shelfiq_cache_requests_total[1m])), 0.001)", "legendFormat": "hit rate", "refId": "A"}],
+      "fieldConfig": {"defaults": {"unit": "percentunit", "min": 0, "max": 1}}
+    },
+    {
+      "id": 10, "type": "timeseries", "title": "Orders and owner decisions",
+      "gridPos": {"x": 8, "y": 20, "w": 8, "h": 7},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {"expr": "sum(increase(shelfiq_orders_total[5m])) by (channel)", "legendFormat": "orders {{channel}}", "refId": "A"},
+        {"expr": "sum(increase(shelfiq_decisions_total[5m])) by (action)", "legendFormat": "decisions {{action}}", "refId": "B"}
+      ]
+    },
+    {
+      "id": 11, "type": "timeseries", "title": "Database connections",
+      "gridPos": {"x": 16, "y": 20, "w": 8, "h": 7},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {"expr": "shelfiq_db_pool_in_use", "legendFormat": "in use", "refId": "A"},
+        {"expr": "shelfiq_db_pool_size", "legendFormat": "open", "refId": "B"}
+      ]
+    }
+  ]
+}

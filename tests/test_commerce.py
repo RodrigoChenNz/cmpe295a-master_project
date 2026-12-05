@@ -644,18 +644,14 @@ async def test_listing_price_cannot_bypass_guardrails(commerce):
 
 
 async def test_feedback_damping_explanation_is_additive():
-    import numpy as np
-    from retail.pricing import PricingPolicy, FeedbackAdjustedPolicy
-    from retail.explain import explain_price
+    from retail.pricing import RulePolicy
 
-    obs = np.array([0.6, 0.7, 0.65, 0.45, 0.5, 0.5])
-    raw = PricingPolicy()
-    shaped = FeedbackAdjustedPolicy(raw, 0.5)
+    state = dict(current_price=10.4, competitor_price=11.2, units_on_hand=120, sales_history=[18] * 28, unit_cost=8)
     kwargs = {"cost": 8, "minimum": 8.4, "maximum": 15.2}
-    amount = shaped.price(obs, **kwargs)
-    base, shap = explain_price(shaped, obs, **kwargs)
-    assert abs(base + sum(x["value"] for x in shap) - amount) < 0.00001
-    assert abs(amount - 10.4) <= abs(raw.price(obs, **kwargs) - 10.4) + 0.01
+    raw = RulePolicy().propose(state, **kwargs)
+    shaped = RulePolicy(damping=0.5).propose(state, **kwargs)
+    assert shaped.base + sum(c["value"] for c in shaped.contributions) == shaped.price
+    assert abs(float(shaped.price) - 10.4) <= abs(float(raw.price) - 10.4) + 0.1
 
 
 async def test_signed_webhooks_tamper_replay_expiry_and_delivery(commerce, monkeypatch):

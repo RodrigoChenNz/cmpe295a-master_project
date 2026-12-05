@@ -77,11 +77,13 @@ An emulator result is not physical-display evidence.
 
 Steps are `review_outcomes`, `market_research`, `forecast_sync`, `pricing`,
 `procurement`, `listings`, `accounting_close`. Pricing jobs are persisted and sent
-by the configured rule/DQN/DDPG worker through the existing proposal and
+by the rule-based pricing worker through the existing proposal and
 explanation contracts. They keep the run-to-decision relationship without
 mirroring the price queue into another source of truth. Retries reuse the
 same decision id. Ordinary simulator ticks cannot supersede a pending nightly
-recommendation. The configured checkpoint supplies the actual model action.
+recommendation. The additive rules in `retail/pricing.py` supply the price and
+its explanation; the nightly job carries the season, the lowest recent
+competitor price and the dead-stock risk the rules read.
 
 Fixed human feedback penalties damp nightly price moves: `too_aggressive` and
 `margin_too_low` contribute 0.3, `bad_timing` and `stock_risk` 0.2,

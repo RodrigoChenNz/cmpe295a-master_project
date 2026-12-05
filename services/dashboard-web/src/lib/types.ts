@@ -87,6 +87,13 @@ export interface Meta {
     unassigned_products: number;
     products: number;
     locations: number;
+    /** Commerce: decisions and bulk offers awaiting the owner, and the last 24 hours of sales. */
+    decisions_pending: number;
+    offers_pending: number;
+    orders_24h: number;
+    /** Orders with units still to ship or cancel. */
+    orders_open: number;
+    sales_24h: number;
   };
   broker: BrokerState;
   /** Non-null while the seed is in place. Drives the banner that says so. */
@@ -243,6 +250,8 @@ export interface Suggestion {
   agent_confidence: number | null;
   confidence_reported: boolean;
   rationale: string | null;
+  /** The agent's one line for the queue: "Demand spike, price up". */
+  headline: string | null;
   proposed_margin_pct: number | null;
   category_min_margin_pct: number | null;
   label_id: string | null;
@@ -322,6 +331,7 @@ export interface Label {
   kind: LabelKind;
   product_id?: string | null;
   product_name?: string | null;
+  image_url?: string | null;
   display_name?: string | null;
   slot_code: string | null;
   location_name?: string | null;
@@ -368,6 +378,7 @@ export interface ActivityRow {
   ts: string;
   product_id: string;
   product_name: string;
+  image_url?: string | null;
   category: string | null;
   old_price: string | null;
   new_price: string;
@@ -465,7 +476,15 @@ export interface StreamEvent {
     | 'locations'
     | 'categories'
     | 'guardrail'
-    | 'pairing';
+    | 'pairing'
+    | 'order'
+    | 'offer'
+    | 'decision'
+    | 'run'
+    | 'purchase_order'
+    | 'market'
+    | 'inventory'
+    | 'labels';
   ts?: string;
   [key: string]: unknown;
 }

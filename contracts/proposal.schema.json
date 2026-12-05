@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://sjsu.edu/cmpe295/contracts/proposal.schema.json",
   "title": "PriceProposal",
-  "description": "Published by the pricing agent to retail/proposal/{product_id}. QoS 1, NOT retained \u2014 a stale proposal reasoning about last week's market is worse than no proposal. This is a RECOMMENDATION, not a decision: the agent never publishes to retail/price. The dashboard evaluates each proposal against the product's policy and either auto-applies it or queues it for a human. Nothing reaches the shelf without passing through that gate.",
+  "description": "Published by the pricing agent to retail/proposal/{product_id}. QoS 1, NOT retained — a stale proposal reasoning about last week's market is worse than no proposal. This is a RECOMMENDATION, not a decision: the agent never publishes to retail/price. The dashboard evaluates each proposal against the product's policy and either auto-applies it or queues it for a human. Nothing reaches the shelf without passing through that gate.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -52,12 +52,12 @@
     },
     "agent_version": {
       "type": "string",
-      "description": "Which policy produced the recommendation, e.g. 'stub-0.1' or 'dqn-2026-10-03'. Required so approval rates can be attributed per agent version \u2014 that ratio is an evaluation result."
+      "description": "Which policy produced the recommendation, e.g. 'stub-0.1' or 'dqn-2026-10-03'. Required so approval rates can be attributed per agent version — that ratio is an evaluation result."
     },
     "expires_at": {
       "type": "string",
       "format": "date-time",
-      "description": "After this instant an undecided proposal lapses and the shelf keeps its approved price. Required, not optional: an agent that cannot say how long its reasoning holds has not finished reasoning."
+      "description": "After this instant an undecided proposal lapses and the shelf keeps its approved price. Required, not optional: an agent that cannot say how long its reasoning holds has not finished reasoning. Informational: the dashboard never lapses a suggestion; it leaves the queue only by a decision or a newer, different proposal for the same product."
     },
     "ts": {
       "type": "string",
@@ -71,6 +71,11 @@
     "rationale": {
       "type": "string",
       "maxLength": 1000
+    },
+    "headline": {
+      "type": "string",
+      "maxLength": 60,
+      "description": "One line a manager can scan in the queue: what happened and which way the price goes, for example 'Demand spike, price up' or 'Overstock, risk of spoiling, price cut'. Optional; the dashboard falls back to reason_tag."
     }
   },
   "examples": [

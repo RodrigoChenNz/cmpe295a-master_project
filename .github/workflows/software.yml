@@ -18,9 +18,9 @@ jobs:
       - run: python tools/validate_contracts.py
       - run: python tools/validate_ucp_vendor.py
       - run: ruff check --select F,E9 retail tests services/dashboard-api/app tools/demo_platform.py tools/public_demo.py tools/public_demo_ready.py tools/setup_ucp.py tools/ucp_ready.py tools/validate_ucp_vendor.py tools/setup_commerce.py tools/commerce_ready.py tools/ready.py tools/smoke.py tools/setup_tls.py tools/validate_contracts.py
-      - run: docker compose -f infra/docker-compose.verify.yml up -d --wait
+      - run: docker compose -f infra/compose/docker-compose.verify.yml up -d --wait
       - run: python tools/setup_tls.py
-      - run: docker compose -f infra/docker-compose.tls-test.yml up -d
+      - run: docker compose -f infra/compose/docker-compose.tls-test.yml up -d
       - run: python -m pytest -q
         env:
           TLS_TEST_PORT: 18884
@@ -28,14 +28,14 @@ jobs:
       - run: npm ci && npm run typecheck && npm run build
         working-directory: services/dashboard-web
       - run: python tools/setup_ucp.py
-      - run: docker compose --env-file .env.deploy.local -f infra/docker-compose.deploy.yml -f infra/docker-compose.https-test.yml up -d --build --wait
+      - run: docker compose --env-file .env.deploy.local -f infra/compose/docker-compose.deploy.yml -f infra/compose/docker-compose.https-test.yml up -d --build --wait
       - run: python tools/ucp_ready.py
       - if: failure()
-        run: docker compose --env-file .env.deploy.local -f infra/docker-compose.deploy.yml -f infra/docker-compose.https-test.yml logs --tail 80 api gateway
+        run: docker compose --env-file .env.deploy.local -f infra/compose/docker-compose.deploy.yml -f infra/compose/docker-compose.https-test.yml logs --tail 80 api gateway
       - if: always()
         run: |
-          docker compose -f infra/docker-compose.verify.yml down -v
-          docker compose -f infra/docker-compose.tls-test.yml down
+          docker compose -f infra/compose/docker-compose.verify.yml down -v
+          docker compose -f infra/compose/docker-compose.tls-test.yml down
           if [ -f .env.deploy.local ]; then
-            docker compose --env-file .env.deploy.local -f infra/docker-compose.deploy.yml -f infra/docker-compose.https-test.yml down -v
+            docker compose --env-file .env.deploy.local -f infra/compose/docker-compose.deploy.yml -f infra/compose/docker-compose.https-test.yml down -v
           fi

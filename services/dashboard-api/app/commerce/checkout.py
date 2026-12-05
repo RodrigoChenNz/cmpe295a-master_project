@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import Field, PrivateAttr
 
 from .. import db, bus
+from . import wallet
 from .common import (
     Model,
     ENVELOPE,
@@ -60,7 +61,10 @@ class Cart(Model):
 
 
 class Complete(Model):
-    payment_token: Literal["test_approved", "test_declined"]
+    """'wallet' pays from the buyer's demo wallet and is declined when the balance
+    is short. The two test tokens remain for UCP conformance runs."""
+
+    payment_token: Literal["wallet", "test_approved", "test_declined"] = "wallet"
 
 
 async def lock_session(conn, sid, owner, *, active=True):
@@ -317,12 +321,24 @@ async def complete_cart(sid: UUID, body: Complete, request: Request):
             )
             by_id = {p["product_id"]: p for p in products}
             oid = uuid4()
+            total = next(x["amount"] for x in payload["totals"] if x["type"] == "total")
+            if body.payment_token == "wallet":
+                balance = await wallet.charge(conn, owner, total, oid, "Order paid from demo wallet")
+                payment = {
+                    "status": "paid",
+                    "method": "wallet",
+                    "amount": total,
+                    "wallet_balance_minor": balance,
+                    "test_only": True,
+                }
+            else:
+                payment = {"status": "test_paid", "method": "test_token", "amount": total, "test_only": True}
             order = {
                 **payload,
                 "id": str(oid),
                 "checkout_id": str(sid),
                 "status": "processing",
-                "payment": {"status": "test_paid", "test_only": True},
+                "payment": payment,
                 "fulfillment": {**payload["fulfillment"], "events": []},
             }
             tax_remaining = next(x["amount"] for x in payload["totals"] if x["type"] == "tax")
@@ -417,6 +433,7 @@ async def complete_cart(sid: UUID, body: Complete, request: Request):
             result = {
                 **payload,
                 "status": "completed",
+                "payment": payment,
                 "order": {"id": str(oid), "permalink_url": f"/shop/orders/{oid}"},
             }
             await conn.execute(
@@ -427,7 +444,16 @@ async def complete_cart(sid: UUID, body: Complete, request: Request):
             return result
 
         result = await once(conn, request, owner, body.model_dump(), complete)
-    bus.emit("order", id=result["order"]["id"])
+    from .. import metrics
+
+    metrics.orders.labels(result["channel"]).inc()
+    bus.emit(
+        "order",
+        id=result["order"]["id"],
+        total_minor=next(x["amount"] for x in result["totals"] if x["type"] == "total"),
+        channel=result["channel"],
+        items=sum(x["quantity"] for x in result["line_items"]),
+    )
     bus.emit("products")
     return result
 

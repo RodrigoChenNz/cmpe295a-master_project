@@ -1,0 +1,17 @@
+{
+  "note": "Retail seasons and events that move demand. Dates are MM-DD, inclusive, and may wrap the year. Multipliers apply to the listed categories, '*' to every category. Used by the simulator (demand) and the pricing rules (seasonality contribution).",
+  "events": [
+    {"name": "New year reset", "start": "01-01", "end": "01-21", "categories": ["Produce", "Pantry"], "demand": 1.1},
+    {"name": "Post-holiday lull", "start": "12-26", "end": "01-10", "categories": ["Electronics", "Clothing"], "demand": 0.85},
+    {"name": "Super Bowl week", "start": "02-01", "end": "02-09", "categories": ["Pantry", "Dairy"], "demand": 1.25},
+    {"name": "Valentine's Day", "start": "02-07", "end": "02-14", "categories": ["Bakery"], "demand": 1.2},
+    {"name": "Spring produce", "start": "04-01", "end": "05-31", "categories": ["Produce"], "demand": 1.15},
+    {"name": "Memorial Day weekend", "start": "05-22", "end": "05-27", "categories": ["Pantry", "Seafood"], "demand": 1.2},
+    {"name": "Summer heat", "start": "06-15", "end": "08-31", "categories": ["Dairy", "Produce"], "demand": 1.1},
+    {"name": "Back to school", "start": "08-05", "end": "08-31", "categories": ["Electronics", "Clothing"], "demand": 1.2},
+    {"name": "Fall layering", "start": "10-01", "end": "11-15", "categories": ["Clothing"], "demand": 1.2},
+    {"name": "Thanksgiving week", "start": "11-20", "end": "11-27", "categories": ["Dairy", "Bakery", "Produce", "Seafood"], "demand": 1.3},
+    {"name": "Black Friday and Cyber Monday", "start": "11-27", "end": "12-01", "categories": ["Electronics", "Clothing"], "demand": 1.5},
+    {"name": "Holiday season", "start": "12-02", "end": "12-24", "categories": ["Electronics", "Clothing", "Bakery", "Seafood"], "demand": 1.25}
+  ]
+}

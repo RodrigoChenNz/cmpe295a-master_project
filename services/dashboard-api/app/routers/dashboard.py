@@ -67,10 +67,10 @@ async def dashboard(
     signals = await _signals(days)
     attention = await _attention()
     recent = await db.fetch(
-        """SELECT a.ts, a.product_id, a.product_name, a.old_price, a.new_price,
+        """SELECT a.ts, a.product_id, a.product_name, p.image_url, a.old_price, a.new_price,
                   a.change_pct, a.approval, a.approved_by_name, a.label_id,
                   a.shelf_result, l.slot_code
-             FROM shelfiq_activity a
+             FROM shelfiq_activity a JOIN products p ON p.product_id = a.product_id
              LEFT JOIN shelf_labels l ON l.label_id = a.label_id
             ORDER BY a.ts DESC LIMIT 6"""
     )
@@ -240,8 +240,7 @@ async def _attention() -> list[dict]:
         )
 
     pending = await db.fetchrow(
-        """SELECT count(*) AS n, min(expires_at) AS soonest
-             FROM proposals WHERE status = 'pending'"""
+        "SELECT count(*) AS n FROM proposals WHERE status = 'pending'"
     )
     if pending and pending["n"]:
         items.append(
@@ -252,13 +251,7 @@ async def _attention() -> list[dict]:
                 "title": f"{pending['n']} price suggestion"
                 + ("s" if pending["n"] != 1 else "")
                 + " waiting on you",
-                "detail": "If one lapses undecided the shelf simply keeps its "
-                "current price.",
-                # The instant is carried separately rather than formatted into
-                # the sentence: the viewer's timezone is a browser fact, and a
-                # UTC string in prose is unreadable to the person on the floor.
-                "detail_at": serialize.value("soonest", pending["soonest"]),
-                "detail_at_prefix": "The earliest lapses",
+                "detail": "They wait for you; the shelf keeps its current price until you decide.",
                 "action": "Review",
                 "route": "/suggestions",
             }

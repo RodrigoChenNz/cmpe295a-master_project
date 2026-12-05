@@ -18,7 +18,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { api } from '../lib/api';
+import { api, mediaUrl } from '../lib/api';
 import { int, money, plural, isManagerRole } from '../lib/format';
 import { useDebounced, useResource } from '../lib/useStream';
 import { usePageChrome, useShell, useStreamEvents } from '../components/AppShell';
@@ -625,7 +625,7 @@ export function Products() {
                       </td>
                       <td className={s.td} onClick={() => navigate(`/products/${p.product_id}`)}>
                         <span className={s.productCell}>
-                          <Photo product={p} size={38} />
+                          <Photo product={p} size={96} />
                           <span className={s.productName}>{p.name}</span>
                           {p.pending_count > 0 && (
                             <span className={s.reviewDot} title={`${p.pending_count} waiting`} />
@@ -719,7 +719,7 @@ export function Products() {
                   onClick={() => navigate(`/products/${p.product_id}`)}
                 >
                   <span className={s.cardTop}>
-                    <Photo product={p} size={46} />
+                    <Photo product={p} size={120} />
                     <span className={s.cardHeadText}>
                       <span className={s.cardName}>{p.name}</span>
                       <span className={s.cardSku}>{p.sku ?? p.product_id}</span>
@@ -1039,7 +1039,7 @@ function Photo({ product, size }: { product: Product; size: number }) {
     <img
       className={s.photo}
       style={style}
-      src={product.image_url}
+      src={mediaUrl(product.image_url)}
       alt=""
       loading="lazy"
       onError={() => setFailed(true)}

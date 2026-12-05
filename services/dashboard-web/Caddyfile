@@ -1,0 +1,26 @@
+# One public hostname for the whole store. Caddy fetches and renews the TLS
+# certificate itself (Let's Encrypt, ZeroSSL as fallback) for SITE_HOST.
+{$SITE_HOST} {
+	encode zstd gzip
+
+	# The mock competitor stores, under a path so one hostname is enough. The
+	# service builds its own links from COMPETITORS_PUBLIC_URL, which includes
+	# this prefix; handle_path strips it before proxying.
+	handle_path /competitors/* {
+		reverse_proxy competitors:8100
+	}
+
+	# Everything buyers' agents and the console talk to. Not routed, so not
+	# public: /metrics (Prometheus scrapes it inside the network) and /docs.
+	@api path /api/* /ws/* /static/* /health /.well-known/* /ucp/*
+	handle @api {
+		reverse_proxy dashboard-api:8000
+	}
+
+	# The console: a single-page app, so unknown paths fall back to index.html.
+	handle {
+		root * /srv
+		try_files {path} /index.html
+		file_server
+	}
+}

@@ -57,8 +57,8 @@ Once an owned domain and Linux Docker host are available:
 4. Validate and start the manifest:
 
 ```sh
-docker compose --env-file .env.deploy -f infra/docker-compose.deploy.yml config --quiet
-docker compose --env-file .env.deploy -f infra/docker-compose.deploy.yml up -d --build --wait
+docker compose --env-file .env.deploy -f infra/compose/docker-compose.deploy.yml config --quiet
+docker compose --env-file .env.deploy -f infra/compose/docker-compose.deploy.yml up -d --build --wait
 ```
 
 Caddy obtains/renews public certificates automatically when DNS/ports are ready.
@@ -83,10 +83,8 @@ SHELFIQ_BOOTSTRAP_PASSWORD=GENERATE_A_PRIVATE_SECRET
 COMMERCE_WEBHOOK_KEY=GENERATE_A_PRIVATE_SECRET_AT_LEAST_32_CHARACTERS
 ```
 
-To include real forecasting and model pricing workers, train/copy a checkpoint
-under `artifacts/`, set `PRICING_POLICY=dqn` and
-`PRICING_MODEL=/srv/artifacts/dqn.zip`, then layer
-`-f infra/docker-compose.deploy-agents.yml` after the deployment manifest. The
+To include the forecasting and rule-based pricing workers, layer
+`-f infra/compose/docker-compose.deploy-agents.yml` after the deployment manifest. The
 workers use their existing role-specific mutual-TLS identities. This overlay
 contains no observation simulator or display emulator. Live observations must
 come through the authenticated API or the teammate's gateway. Nightly pricing

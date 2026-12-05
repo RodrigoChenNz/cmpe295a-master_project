@@ -40,7 +40,7 @@ make fresh-demo  # wipe the demo database only → re-applies the seed
 nothing publishes proposals on it, so the console stays empty. That is
 expected.
 
-**`make demo`** (or `make up DEMO=1`) layers `infra/docker-compose.demo.yml` on
+**`make demo`** (or `make up DEMO=1`) layers `infra/compose/docker-compose.demo.yml` on
 top: Postgres applies `03-seed.sql` to a separate `postgres-demo-data` volume,
 and `fake_publisher.py` runs as the `fake-publisher` container. Switching modes
 needs no `make nuke`, because the two databases never share a volume.
