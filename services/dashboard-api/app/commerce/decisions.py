@@ -208,7 +208,11 @@ async def apply_verdict(conn, did, body, actor, automatic=False):
     row = await conn.fetchrow(
         "SELECT * FROM commerce_decisions WHERE decision_id=$1 FOR UPDATE", did
     )
-    if row["status"] != "pending" or row["expires_at"] <= datetime.now(timezone.utc):
+    # Only a buyer's offer (a deal) has a real deadline; the agent's other
+    # suggestions wait for the manager as long as it takes.
+    if row["status"] != "pending" or (
+        row["kind"] == "deal" and row["expires_at"] <= datetime.now(timezone.utc)
+    ):
         raise HTTPException(409, "Decision is no longer pending.")
     proposal = row["proposal"]
     if body.action == "override" and not body.changes:
@@ -303,7 +307,7 @@ async def submit_decision(body: Submission, actor: Service):
 
 PRICE_VIEW = """SELECT p.decision_id,'price'::text AS kind,p.status,
  jsonb_build_object('product_id',p.product_id) AS subject,
- jsonb_build_object('proposed_price',p.proposed_price::text,'current_price',p.current_price::text,'reason_tag',p.reason_tag) AS proposal,
+ jsonb_build_object('proposed_price',p.proposed_price::text,'current_price',p.current_price::text,'reason_tag',p.reason_tag,'headline',p.headline) AS proposal,
  '{}'::jsonb AS context,
  CASE WHEN s.decision_id IS NULL THEN NULL ELSE jsonb_build_object('summary',coalesce(p.rationale,p.reason_tag),'base_value',s.base_value,'shap',s.shap,'metadata',s.metadata) END AS explanation,
  '{}'::jsonb AS gate,
@@ -334,7 +338,7 @@ async def inbox(
         + UNIFIED
         + ") u"
         + where
-        + " ORDER BY expires_at,decision_id LIMIT $4 OFFSET $5",
+        + " ORDER BY created_at,decision_id LIMIT $4 OFFSET $5",
         status,
         kind,
         run_id,
@@ -396,6 +400,46 @@ async def verdict(did: UUID, body: Verdict, user: Manager):
     bus.emit("decision")
     bus.emit("products")
     return wire(result)
+
+
+class Bulk(Model):
+    kind: Literal["price"] = "price"
+    reason: str | None = Field(default=None, max_length=500)
+    tags: list[str] = Field(default_factory=list, max_length=8)
+
+
+@router.post("/api/decisions/approve-all")
+async def approve_all(body: Bulk, user: Manager):
+    """Approve every pending price suggestion at once.
+
+    Each one passes through the same gate as a single click (guardrails, change
+    limits, expiry); the ones that cannot be approved are reported back, not
+    forced. One click, one audit row per price, one publication per label.
+    """
+    if set(body.tags) - TAGS or len(set(body.tags)) != len(body.tags):
+        raise HTTPException(400, "Unknown or duplicate feedback tags.")
+    rows = await db.fetch(
+        "SELECT decision_id, product_id FROM proposals WHERE status='pending' ORDER BY ts"
+    )
+    approved, skipped = [], []
+    for row in rows:
+        try:
+            await price_decisions.decide(
+                row["decision_id"],
+                actor=user.username,
+                action="approve",
+                reason=body.reason,
+                feedback_tags=body.tags,
+            )
+            approved.append(row["product_id"])
+        except HTTPException as exc:
+            skipped.append({"product_id": row["product_id"], "reason": exc.detail})
+    from .. import metrics
+
+    metrics.decisions.labels("price", "approve").inc(len(approved))
+    bus.emit("decision")
+    bus.emit("products")
+    return {"approved": approved, "skipped": skipped, "count": len(approved)}
 
 
 class Outcome(Model):

@@ -45,10 +45,7 @@ async def decide(
             )
             if row["status"] != "pending":
                 raise HTTPException(409, f"Already {row['status']}.")
-            if row["expires_at"] <= datetime.now(timezone.utc):
-                # No writes followed by a raised exception: leave expiry recording to
-                # the housekeeping task; this request must never execute stale work.
-                raise HTTPException(409, "This suggestion has expired.")
+            # No expiry check: a suggestion waits as long as the manager needs.
             final = row["proposed_price"] if price is None else price
             current = await conn.fetchval(
                 "SELECT price FROM price_history WHERE product_id=$1 ORDER BY id DESC LIMIT 1",

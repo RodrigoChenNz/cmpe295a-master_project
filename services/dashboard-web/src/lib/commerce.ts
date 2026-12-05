@@ -181,12 +181,26 @@ export interface Decision {
   status: string;
   subject: Record<string, string>;
   proposal: Record<string, unknown>;
+  /** Price decisions carry the pricing worker's additive explanation: base_value
+   *  plus every shap contribution equals the proposed price (contracts/explain).
+   *  Other kinds carry a summary and, sometimes, named factors. */
   explanation: {
     summary?: string;
+    base_value?: string | number | null;
+    shap?: { feature: string; value: number | string }[];
+    metadata?: Record<string, unknown>;
     factors?: { name: string; value?: string | number; effect?: string }[];
   } | null;
-  verdict: { reason?: string; actor: string; tags?: string[] } | null;
+  verdict: { reason?: string; actor: string; at?: string; tags?: string[]; final_price?: string | null } | null;
   expires_at: string;
+  created_at?: string;
+  run_id?: string | null;
+  agent_version?: string | null;
+}
+export interface BulkApproval {
+  approved: string[];
+  skipped: { product_id: string; reason: string }[];
+  count: number;
 }
 export interface CatalogProduct {
   id: string;

@@ -51,7 +51,9 @@ async def test_redelivery_does_not_supersede_itself(database):
     )
 
 
-async def test_expired_and_stale_reference_cannot_publish(database):
+async def test_old_expiry_never_lapses_but_a_stale_price_cannot_publish(database):
+    """Suggestions wait for the manager: an expiry in the past means nothing.
+    What still blocks publishing is a proposal whose current price is stale."""
     now = datetime.now(timezone.utc)
     old = proposal(
         ts=(now - timedelta(minutes=10)).isoformat(),
@@ -62,7 +64,7 @@ async def test_expired_and_stale_reference_cannot_publish(database):
         await database.fetchval(
             "SELECT status FROM proposals WHERE decision_id=$1", old["decision_id"]
         )
-        == "expired"
+        == "pending"
     )
     p = proposal(current_price=9.9, proposed_price=10)
     await submit(p)
@@ -301,10 +303,6 @@ async def test_identical_live_proposal_keeps_the_pending_card(database):
     status = "SELECT status FROM proposals WHERE decision_id=$1"
     assert await database.fetchval(status, first["decision_id"]) == "pending"
     assert await database.fetchval(status, twin["decision_id"]) == "superseded"
-    kept_until = await database.fetchval(
-        "SELECT expires_at FROM proposals WHERE decision_id=$1", first["decision_id"]
-    )
-    assert kept_until >= datetime.now(timezone.utc) + timedelta(minutes=9)
     assert await database.fetchval(
         "SELECT detail->>'duplicate_of' FROM agent_audit_log WHERE decision_id=$1 AND event_type='proposal_received'",
         twin["decision_id"],
@@ -316,24 +314,62 @@ async def test_identical_live_proposal_keeps_the_pending_card(database):
     assert (await decisions.decide(changed["decision_id"], actor="manager"))["status"] == "approved"
 
 
-async def test_expiry_is_checked_during_approval(database):
-    p = proposal()
+async def test_unchanged_price_is_filed_as_a_hold_not_a_decision(database):
+    """proposed == current: the agent chose not to move. Recorded for the run and
+    the audit trail, never pending, so it is not in the inbox and does not count
+    in the bell; a real change for the same product still becomes a card."""
+    hold = proposal(proposed_price=10.4)
+    await submit(hold)
+    assert await database.fetchval(
+        "SELECT status FROM proposals WHERE decision_id=$1", hold["decision_id"]
+    ) == "hold"
+    assert await database.fetchval("SELECT count(*) FROM proposals WHERE status='pending'") == 0
+    with pytest.raises(HTTPException) as err:
+        await decisions.decide(hold["decision_id"], actor="manager")
+    assert err.value.status_code == 409
+    change = proposal()
+    await submit(change)
+    assert await database.fetchval(
+        "SELECT status FROM proposals WHERE decision_id=$1", change["decision_id"]
+    ) == "pending"
+
+
+async def test_approve_all_takes_every_pending_card_through_the_gate(database):
+    from app.commerce.decisions import Bulk, approve_all
+    from types import SimpleNamespace
+
+    first = proposal()
+    await submit(first)
+    # A change big enough to need a human (the fixture's auto-approve band is
+    # narrow); it supersedes `first`, so only `other` is pending now.
+    other = proposal(proposed_price=11.9)
+    await submit(other)
+    result = await approve_all(Bulk(tags=["agree"]), SimpleNamespace(username="manager"))
+    assert result["count"] == 1 and result["approved"] == ["SKU-001"] and result["skipped"] == []
+    assert await database.fetchval(
+        "SELECT status FROM proposals WHERE decision_id=$1", other["decision_id"]
+    ) == "approved"
+    assert await database.fetchval("SELECT count(*) FROM proposals WHERE status='pending'") == 0
+
+
+async def test_a_suggestion_waits_as_long_as_the_manager_needs(database):
+    """Neither housekeeping nor approval looks at expires_at any more."""
+    p = proposal(headline="Demand spike, price up")
     await submit(p)
     await database.execute(
-        "UPDATE proposals SET expires_at=now()-interval '1 second' WHERE decision_id=$1",
+        "UPDATE proposals SET expires_at=now()-interval '1 day' WHERE decision_id=$1",
         p["decision_id"],
     )
-    with pytest.raises(HTTPException) as err:
-        await decisions.decide(p["decision_id"], actor="manager")
-    assert err.value.status_code == 409
-    assert await database.fetchval("SELECT count(*) FROM price_history") == 1
-    await ingest.expire_lapsed()
-    assert (
-        await database.fetchval(
-            "SELECT status FROM proposals WHERE decision_id=$1", p["decision_id"]
-        )
-        == "expired"
-    )
+    assert await ingest.expire_lapsed() == 0
+    assert await database.fetchval(
+        "SELECT status FROM proposals WHERE decision_id=$1", p["decision_id"]
+    ) == "pending"
+    assert await database.fetchval(
+        "SELECT headline FROM proposals WHERE decision_id=$1", p["decision_id"]
+    ) == "Demand spike, price up"
+    result = await decisions.decide(p["decision_id"], actor="manager")
+    assert result["status"] == "approved"
+    assert await database.fetchval("SELECT count(*) FROM price_history") == 2
 
 
 async def test_manual_override_and_rejection_keep_distinct_audit(database):

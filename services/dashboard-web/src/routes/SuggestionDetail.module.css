@@ -170,8 +170,8 @@
   padding-bottom: 5px;
   font-variant-numeric: tabular-nums;
 }
-.deltaPct[data-dir='down'] { color: var(--green); }
-.deltaPct[data-dir='up']   { color: var(--ink-body); }
+.deltaPct[data-dir='up']   { color: var(--green-text); }
+.deltaPct[data-dir='down'] { color: var(--red-deep); }
 
 .facts {
   margin: 0;
@@ -403,4 +403,25 @@
   .decide {
     padding: 16px;
   }
+}
+
+/* The agent's one line, before the full computation. */
+.headline {
+  margin: 0 0 8px;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--ink-strong);
+}
+.identity {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.identityText {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
 }

@@ -288,7 +288,15 @@ async def pricing(rid):
             rid,
         )
         if not pending:
-            return f"{count} price proposals and matching explanations received from the configured pricing worker; feedback shaping is recorded in each job."
+            held = await db.fetchval(
+                "SELECT count(*) FROM agent_price_jobs j JOIN proposals p USING(decision_id) WHERE j.run_id=$1 AND p.status='hold'",
+                rid,
+            )
+            return (
+                f"{count} price proposals and matching explanations received from the configured pricing worker; "
+                f"{count - held} need a decision and {held} hold the current price (filed without one); "
+                "feedback shaping is recorded in each job."
+            )
         await asyncio.sleep(1)
     raise RuntimeError(
         "Pricing jobs did not receive proposals and explanations within 90 seconds. Start the pricing worker and broker, then retry the run."
@@ -469,9 +477,8 @@ async def expire():
                 "UPDATE offers SET status='expired' WHERE offer_id=$1 AND status IN ('pending_review','countered')",
                 row["offer_id"],
             )
-        await conn.execute(
-            "UPDATE commerce_decisions SET status='expired' WHERE kind<>'deal' AND status='pending' AND expires_at<=now()"
-        )
+        # Purchase orders and listings never lapse: the manager decides when
+        # there is time. Only offers (deals) carry a buyer's deadline, above.
         await conn.execute(
             "DELETE FROM commerce_rate_limits WHERE minute<now()-interval '1 day'"
         )

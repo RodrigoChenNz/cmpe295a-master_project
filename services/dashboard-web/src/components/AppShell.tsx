@@ -570,7 +570,7 @@ function AlertBell({ meta }: { meta: Meta | null }) {
       ? {
           tone: 'wait' as const,
           title: `${counts.pending} price ${plural(counts.pending, 'suggestion')} waiting in the inbox`,
-          detail: 'The shelf keeps its current price if one lapses undecided.',
+          detail: 'They wait until you decide; the shelf keeps its current price meanwhile.',
           to: '/commerce/decisions?kind=price',
         }
       : null,

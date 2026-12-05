@@ -93,11 +93,16 @@ async def _proposal(p):
             latest = await conn.fetchval(
                 "SELECT max(ts) FROM proposals WHERE product_id=$1", product_id
             )
-            status = (
-                "expired"
-                if expires <= now
-                else ("superseded" if latest and created <= latest else "pending")
-            )
+            # Suggestions do not lapse: a card leaves the queue only by a decision
+            # or by a newer, different proposal for the same product.
+            status = "superseded" if latest and created <= latest else "pending"
+            if status == "pending" and Decimal(str(p["proposed_price"])) == Decimal(
+                str(p["current_price"])
+            ):
+                # The agent looked and chose not to move the price. Recorded and
+                # counted by its run, explained like any other, but no decision
+                # for a manager: it never reaches the inbox.
+                status = "hold"
             duplicate_of = None
             if status == "pending" and not await conn.fetchval(
                 "SELECT EXISTS(SELECT 1 FROM agent_price_jobs WHERE decision_id=$1)",
@@ -105,19 +110,18 @@ async def _proposal(p):
             ):
                 if await conn.fetchval(
                     """SELECT EXISTS(SELECT 1 FROM proposals p JOIN agent_price_jobs j USING(decision_id)
-                    WHERE p.product_id=$1 AND p.status='pending' AND p.expires_at>now())""",
+                    WHERE p.product_id=$1 AND p.status='pending')""",
                     product_id,
                 ):
                     status = "superseded"
                 else:
                     # The live worker proposes again every few seconds. When nothing has
                     # changed (same prices, same reason, same policy) the card a manager
-                    # is reading keeps its id and simply lives on until this newcomer
-                    # would have expired; the newcomer is filed as superseded by it.
+                    # is reading keeps its id; the newcomer is filed as superseded by it.
                     # Otherwise every Approve raced a fifteen-second clock.
                     twin = await conn.fetchrow(
                         """SELECT decision_id FROM proposals WHERE product_id=$1 AND status='pending'
-                        AND expires_at>now() AND proposed_price=$2 AND current_price=$3
+                        AND proposed_price=$2 AND current_price=$3
                         AND reason_tag=$4 AND agent_version=$5 ORDER BY ts DESC LIMIT 1""",
                         product_id,
                         Decimal(str(p["proposed_price"])),
@@ -126,11 +130,6 @@ async def _proposal(p):
                         p["agent_version"],
                     )
                     if twin:
-                        await conn.execute(
-                            "UPDATE proposals SET expires_at=GREATEST(expires_at,$2) WHERE decision_id=$1",
-                            twin["decision_id"],
-                            expires,
-                        )
                         status, duplicate_of = "superseded", twin["decision_id"]
             if status == "pending":
                 previous = await conn.fetch(
@@ -142,8 +141,8 @@ async def _proposal(p):
                     await decisions.outcome(conn, row, "superseded", "system")
             await conn.execute(
                 """INSERT INTO proposals(decision_id,product_id,proposed_price,current_price,
-                reason_tag,agent_version,status,expires_at,ts,agent_confidence,rationale,decided_at,decided_by)
-                VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)""",
+                reason_tag,agent_version,status,expires_at,ts,agent_confidence,rationale,decided_at,decided_by,headline)
+                VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)""",
                 decision_id,
                 product_id,
                 Decimal(str(p["proposed_price"])),
@@ -157,6 +156,7 @@ async def _proposal(p):
                 p.get("rationale"),
                 None if status == "pending" else now,
                 None if status == "pending" else "system",
+                (p.get("headline") or None),
             )
             await conn.execute(
                 """INSERT INTO agent_audit_log(event_type,product_id,decision_id,actor,detail)
@@ -305,6 +305,19 @@ async def _shelf(p):
                 p.get("rssi"),
                 p.get("battery"),
             )
+            if p["event"] == "heartbeat" and label["status"] == "offline":
+                # Back after an outage. Online if the glass still shows the newest
+                # publication, otherwise syncing until the retained price lands and
+                # the device confirms it.
+                newest = await conn.fetchval(
+                    "SELECT max(publication_id) FROM label_pushes WHERE label_id=$1",
+                    p["label_id"],
+                )
+                await conn.execute(
+                    "UPDATE shelf_labels SET status=$2 WHERE label_id=$1",
+                    p["label_id"],
+                    "online" if newest is None or label["last_publication_id"] == newest else "syncing",
+                )
             if p["event"] == "rendered":
                 push = await conn.fetchrow(
                     "SELECT * FROM label_pushes WHERE label_id=$1 AND publication_id=$2",
@@ -343,25 +356,12 @@ async def _shelf(p):
 
 
 async def expire_lapsed():
-    count = 0
-    async with db.pool().acquire() as conn:
-        async with conn.transaction():
-            rows = await conn.fetch("""UPDATE proposals SET status='expired',decided_at=now(),decided_by='system'
-                WHERE status='pending' AND expires_at<=now() RETURNING *""")
-            for row in rows:
-                await conn.execute(
-                    "INSERT INTO agent_audit_log(event_type,product_id,decision_id,actor) VALUES('proposal_expired',$1,$2,'system')",
-                    row["product_id"],
-                    row["decision_id"],
-                )
-                await decisions.outcome(conn, row, "expired", "system")
-            count = len(rows)
-            await conn.execute(
-                "DELETE FROM pending_explanations WHERE received_at<now()-interval '1 day'"
-            )
-    if count:
-        bus.emit("expired", count=count)
-    return count
+    """Housekeeping. Suggestions never lapse: a manager reviews them when there is
+    time, and a card leaves the queue only by a decision or by a newer, different
+    proposal for the same product. The only thing that ages out here is a parked
+    explanation whose proposal never arrived."""
+    await db.execute("DELETE FROM pending_explanations WHERE received_at<now()-interval '1 day'")
+    return 0
 
 
 async def settle_label_pushes(timeout_secs=45):
@@ -382,13 +382,20 @@ async def settle_label_pushes(timeout_secs=45):
     return len(rows)
 
 
+# A Wi-Fi LCD label heartbeats every minute (edge/esp32-lcd); three missed beats
+# and it is offline. E-ink tags sleep between check-ins and keep the store setting.
+LCD_STALE_SECS = 180
+
+
 async def mark_stale_labels():
     window = await db.fetchval("SELECT label_stale_secs FROM store_settings LIMIT 1")
     rows = await db.fetch(
         """UPDATE shelf_labels SET status='offline' WHERE product_id IS NOT NULL
-        AND status<>'offline' AND (last_seen_at IS NULL OR last_seen_at<now()-make_interval(secs=>$1)) RETURNING label_id""",
+        AND status<>'offline' AND (last_seen_at IS NULL OR last_seen_at<now()-make_interval(
+            secs=>CASE WHEN kind='lcd' THEN $2 ELSE $1 END)) RETURNING label_id""",
         # E-ink labels check in every 30 minutes; 75 forgives one missed check-in.
         float(window or 4500),
+        float(LCD_STALE_SECS),
     )
     if rows:
         bus.emit("labels", changed=[r["label_id"] for r in rows])

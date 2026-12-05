@@ -148,7 +148,8 @@ def test_product_tiles_match_the_generator_and_the_reset_finds_them():
     from app.commerce import demo
 
     assert demo.images_dir() == ROOT / "infra" / "demo" / "images"
-    assert demo.picture("SKU-001") == "/static/products/SKU-001.svg"
+    url = demo.picture("SKU-001")
+    assert url and url.startswith("/static/products/SKU-001.svg?v=") and len(url.split("?v=")[1]) == 8
     assert demo.picture("SKU-999") is None
 
 
@@ -160,8 +161,9 @@ def test_hosted_broker_gives_shelf_labels_a_read_only_login_and_the_firmware_com
     assert "allow_anonymous false" in public and "password_file" in public and "acl_file" in public
     acl = (ROOT / "infra" / "mosquitto" / "acl.shelf").read_text()
     rules = [line.split() for line in acl.splitlines() if line.startswith("topic")]
-    assert rules and all(r[1] == "read" for r in rules), "labels may only read"
     assert ["topic", "read", "retail/price/+"] in rules
+    writable = [r[2] for r in rules if r[1] in ("write", "readwrite")]
+    assert writable == ["retail/shelf/+"], "labels may publish only their own shelf reports"
 
     import py_compile
 
@@ -221,3 +223,26 @@ async def test_demo_reset_retries_after_a_deadlock(monkeypatch):
 
 async def _no_sleep(_seconds):
     return None
+
+
+def test_device_emulator_stands_in_only_for_the_labels_it_is_told_to(monkeypatch):
+    from retail.workers import emulated_labels
+
+    monkeypatch.delenv("EMULATE_LABELS", raising=False)
+    assert emulated_labels() is None, "default: every paired label (tests, software-only stacks)"
+    monkeypatch.setenv("EMULATE_LABELS", "")
+    assert emulated_labels() == set(), "compose default: real displays only"
+    monkeypatch.setenv("EMULATE_LABELS", "SHLF-0142, SHLF-0121")
+    assert emulated_labels() == {"SHLF-0142", "SHLF-0121"}
+    monkeypatch.setenv("EMULATE_LABELS", "*")
+    assert emulated_labels() is None
+
+
+def test_baseline_lists_only_real_displays_and_their_products_exist():
+    import json
+
+    base = json.loads((ROOT / "infra" / "demo" / "baseline.json").read_text())
+    labels = base["labels"]
+    assert set(labels) == {"SHLF-0142", "SHLF-0121"}, "the two LCDs on the ESP32"
+    for spec in labels.values():
+        assert spec["kind"] == "lcd" and spec["product_id"] in base["products"]

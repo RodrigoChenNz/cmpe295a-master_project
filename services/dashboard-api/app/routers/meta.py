@@ -44,7 +44,7 @@ async def meta(
              (SELECT count(*) FROM products WHERE archived_at IS NULL)     AS products,
              (SELECT count(*) FROM locations)                               AS locations,
              (SELECT count(*) FROM commerce_decisions WHERE status = 'pending'
-               AND expires_at > now())                                      AS decisions_pending,
+               AND (kind <> 'deal' OR expires_at > now()))                   AS decisions_pending,
              (SELECT count(*) FROM offers WHERE status = 'pending_review'
                AND expires_at > now())                                      AS offers_pending,
              (SELECT count(*) FROM orders

@@ -18,7 +18,7 @@ from .calendar import season_factor
 from .contracts import dumps, loads, validate
 from .mqtt import options
 from .device import DisplayStore
-from .explain import explanation, rationale, reason_tag
+from .explain import explanation, headline, rationale, reason_tag
 from .forecasting import inventory_estimate
 from .pricing import RulePolicy
 
@@ -166,6 +166,18 @@ async def live_pricing(client, pool=None):
     forecasts = {}
     policies = {}
     processed = {}
+    categories = {}
+
+    async def category_of(sku):
+        """The product's category, for the headline (perishables spoil)."""
+        if pool is None:
+            return None
+        if sku not in categories:
+            categories[sku] = await pool.fetchval(
+                "SELECT category FROM products WHERE product_id=$1", sku
+            )
+        return categories[sku]
+
     for topic in [
         "retail/state/+",
         "retail/inventory/+",
@@ -209,7 +221,7 @@ async def live_pricing(client, pool=None):
                 continue
             if pool and await pool.fetchval(
                 """SELECT EXISTS(SELECT 1 FROM agent_price_jobs j JOIN proposals p USING(decision_id)
-                WHERE j.product_id=$1 AND p.status='pending' AND p.expires_at>now())""",
+                WHERE j.product_id=$1 AND p.status='pending')""",
                 sku,
             ):
                 continue
@@ -234,11 +246,12 @@ async def live_pricing(client, pool=None):
                 proposed_price=float(result.price),
                 currency="USD",
                 reason_tag=reason_tag(result),
+                headline=headline(result, category=await category_of(sku)),
                 agent_version=version,
                 ts=timestamp.isoformat(),
-                expires_at=(
-                    timestamp + timedelta(seconds=int(os.getenv("PROPOSAL_TTL", "300")))
-                ).isoformat(),
+                # Suggestions do not lapse: a manager reviews them when there is
+                # time. The contract still wants an expiry, so it is far away.
+                expires_at=(timestamp + timedelta(days=365)).isoformat(),
                 rationale=rationale(
                     result, note=f"Demand forecast uses {fc['model_version']}."
                 ),
@@ -260,9 +273,22 @@ async def live_pricing(client, pool=None):
             log.exception("Pricing input rejected")
 
 
+def emulated_labels():
+    """Which labels the emulator stands in for. EMULATE_LABELS is '*' (every paired
+    label: the default, for software-only stacks and the tests), a comma-separated
+    list of label ids, or empty for none. A stack with real displays attached runs
+    it empty: an emulator answering for a physical label would make the console
+    report a shelf as online and confirmed when nothing on the shelf changed."""
+    raw = os.getenv("EMULATE_LABELS", "*").strip()
+    return None if raw == "*" else {x.strip() for x in raw.split(",") if x.strip()}
+
+
 async def device(client, pool):
     store = DisplayStore(os.getenv("DEVICE_STATE", "artifacts/device.sqlite3"))
+    allowed = emulated_labels()
+    mine = lambda label_id: allowed is None or label_id in allowed  # noqa: E731
     await client.subscribe("retail/price/+", qos=1)
+    log.info("device emulator stands in for %s", "every paired label" if allowed is None else (sorted(allowed) or "no label"))
 
     async def heartbeats():
         while True:
@@ -270,6 +296,8 @@ async def device(client, pool):
                 "SELECT label_id,product_id FROM shelf_labels WHERE product_id IS NOT NULL"
             )
             for row in rows:
+                if not mine(row["label_id"]):
+                    continue
                 await publish(
                     client,
                     "shelf",
@@ -288,6 +316,8 @@ async def device(client, pool):
             # Re-ack durable state after reconnect; the API verifies current binding,
             # publication and exact content before accepting any confirmation.
             for state in store.all():
+                if not mine(state["label_id"]):
+                    continue
                 state["ts"] = now().isoformat()
                 await publish(client, "shelf", state, key=state["label_id"])
             touch("device")
@@ -305,6 +335,8 @@ async def device(client, pool):
                     p["product_id"],
                 )
                 for label in labels:
+                    if not mine(label["label_id"]):
+                        continue
                     state = store.receive(label["label_id"], p)
                     await publish(client, "shelf", state, key=label["label_id"])
                 touch("device")
@@ -406,9 +438,14 @@ async def nightly_price_jobs(client, pool):
                             proposed_price=float(result.price),
                             currency="USD",
                             reason_tag=reason_tag(result),
+                            headline=headline(
+                                result,
+                                category=payload.get("category"),
+                                events=payload.get("season_events"),
+                            ),
                             agent_version=version + "-feedback",
                             ts=ts.isoformat(),
-                            expires_at=(ts + timedelta(hours=24)).isoformat(),
+                            expires_at=(ts + timedelta(days=365)).isoformat(),  # never lapses
                             rationale=rationale(result, note=note),
                         )
                         await publish(client, "proposal", proposal)

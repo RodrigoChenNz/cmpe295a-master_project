@@ -6,7 +6,7 @@ import pytest
 from jsonschema import ValidationError
 
 from retail.pricing import RULES, RulePolicy
-from retail.explain import explanation, rationale, reason_tag
+from retail.explain import explanation, headline, rationale, reason_tag
 from retail.forecasting import forecast, inventory_estimate
 from retail.device import DisplayStore
 from retail.contracts import validate, validator
@@ -132,3 +132,26 @@ def test_device_durable_replay_and_stale_update(tmp_path):
     assert store.receive("SHLF-001", p) == first
     assert store.receive("SHLF-001", p | {"publication_id": 1, "price": 9.99}) == first
     store.conn.close()
+
+
+def test_headline_reads_like_a_store_manager_talks():
+    busy = RulePolicy().propose(
+        {**STATE, "sales_history": [10] * 21 + [30] * 7, "units_on_hand": 400},
+        cost=8, minimum=8.4, maximum=15.2,
+    )
+    line = headline(busy)
+    assert line.startswith("Demand spike") and line.endswith(", price up") and len(line) <= 60
+    spoiling = RulePolicy().propose(
+        {**STATE, "units_on_hand": 5000, "sales_history": [18] * 28, "competitor_price": 12.5},
+        cost=8, minimum=8.4, maximum=15.2, dead_stock_risk=0.9,
+    )
+    assert "risk of spoiling" in headline(spoiling, category="Dairy")
+    assert "risk of spoiling" not in headline(spoiling, category="Electronics")
+    assert headline(spoiling, category="Dairy").endswith(", price cut")
+    flat = RulePolicy().propose(
+        {**STATE, "competitor_price": 12.50, "sales_history": [18] * 28},
+        cost=8, minimum=8.4, maximum=15.2,
+    )
+    assert headline(flat) in ("No change needed", "Rounded to a 9, price up", "Rounded to a 9, price cut")
+    seasonal = RulePolicy().propose(STATE, cost=8, minimum=8.4, maximum=15.2, season=1.4)
+    assert "Black Friday demand" in headline(seasonal, events=["Black Friday"])
