@@ -15,6 +15,14 @@
  * which answers with its assignment and the current price of its product. The
  * packets are in edge/common/shelf_link.h.
  *
+ * Once it has a product and a price, the glass shows only what a shopper
+ * needs: the name, the price with its unit, a sale (the regular price struck
+ * through) when there is one, the extras the manager chose for this label,
+ * and the product's barcode. The console composes all of it
+ * (services/dashboard-api/app/label_content.py) and its preview draws the
+ * same layout (services/dashboard-web/src/lib/einkLabel.ts): change one, change
+ * the other.
+ *
  * E-ink keeps its image with the power off, so the glass is redrawn only when
  * what it should show has changed. A fingerprint of the last screen drawn is
  * kept in flash, so a wake-up that changes nothing costs no refresh, and the
@@ -79,7 +87,11 @@ static const bool VEXT_POWERS_RADIO = false;
 
 // Reported in every check-in: the version in the low six bits, the board in
 // the top two. The console shows it as "e213-4" or "wpaper-4".
-static const uint8_t FIRMWARE = 4 | (BOARD_CODE << 6);
+static const uint8_t FIRMWARE = 5 | (BOARD_CODE << 6);
+
+// The release, for people: top right of the "Not set up" screen. Bump it with
+// every release you flash, so a tag on the bench says what it is running.
+static const char *FIRMWARE_RELEASE = "v1.0.1";
 
 // Heltec has fitted this board with two panels that need different drivers:
 // LCMEN2R13EFC1 on the first boards, E0213A367 from V1.1 (mid 2025) onwards.
@@ -94,7 +106,7 @@ BaseDisplay *display = &panelV1_1;
 
 // Bump when the layout changes, so a reflashed label redraws even though what
 // it holds has not changed.
-static const int LAYOUT_VERSION = 4;
+static const int LAYOUT_VERSION = 6;
 static const int MARGIN = 6;
 
 static const uint32_t REPLY_WAIT_MS = 600;
@@ -131,13 +143,25 @@ struct Assignment {
     char labelId[LINK_ID_LEN + 1] = "";   // "" = not set up
     char product[LINK_ID_LEN + 1] = "";   // "" = no product
     char name[LINK_NAME_LEN + 1] = "";
+    char unit[LINK_UNIT_LEN + 1] = "";
+    char details[LINK_DETAILS_LEN + 1] = "";
+    char barcodeText[LINK_BARCODE_TEXT_LEN + 1] = "";
+    uint8_t barcodeModules = 0;
+    uint8_t barcodeBars[LINK_BARCODE_BYTES] = {};
+
+    bool operator!=(const Assignment &o) const {
+        return strcmp(labelId, o.labelId) || strcmp(product, o.product) || strcmp(name, o.name) ||
+               strcmp(unit, o.unit) || strcmp(details, o.details) ||
+               strcmp(barcodeText, o.barcodeText) || barcodeModules != o.barcodeModules ||
+               memcmp(barcodeBars, o.barcodeBars, LINK_BARCODE_BYTES);
+    }
 };
 Assignment assignment;
 
 struct Price {
     bool has = false;
     uint32_t cents = 0;
-    char reason[LINK_REASON_LEN + 1] = "";
+    uint32_t regular = 0;   // above cents: a sale
 };
 Price shown;
 
@@ -152,11 +176,18 @@ static uint32_t fnv1a(const char *s) {
     return h;
 }
 
+// What the glass shows besides the name, as the gateway identifies it.
+static uint32_t shownVersion() {
+    if (!shown.has) return 0;
+    return linkShownVersion(shown.cents, shown.regular, assignment.unit, assignment.details,
+                            assignment.barcodeText);
+}
+
 static uint32_t currentKey() {
     char buf[200];
-    snprintf(buf, sizeof buf, "%d|%s|%s|%s|%s|%d|%lu|%s", LAYOUT_VERSION, myDeviceHex,
-             assignment.labelId, assignment.product, assignment.name, shown.has,
-             (unsigned long)shown.cents, shown.reason);
+    snprintf(buf, sizeof buf, "%d|%s|%s|%s|%s|%lu", LAYOUT_VERSION, myDeviceHex,
+             assignment.labelId, assignment.product, assignment.name,
+             (unsigned long)shownVersion());
     return fnv1a(buf);
 }
 
@@ -206,6 +237,9 @@ static void drawNotSetUp(bool inverted) {
     display->setFont(&FreeSansBold9pt7b);
     line(22, "Not set up");
     display->setFont(NULL);
+    // Top right, in the built-in 6x8 font: which firmware this tag runs.
+    display->setCursor(display->width() - MARGIN - 6 * (int)strlen(FIRMWARE_RELEASE), 6);
+    display->print(FIRMWARE_RELEASE);
     snprintf(buf, sizeof buf, "Device  %s", myDeviceHex);
     line(42, buf);
     line(60, "In the console: Shelf labels >");
@@ -237,33 +271,93 @@ static void drawReady(bool inverted) {
     display->update();
 }
 
+static void money(char *out, size_t n, uint32_t cents) {
+    snprintf(out, n, "$%lu.%02lu", (unsigned long)(cents / 100), (unsigned long)(cents % 100));
+}
+
+// The layout, in panel pixels (250 x 122, landscape). The console's preview
+// (einkLabel.ts) uses the same numbers.
+static const int NAME_BASE = 15;      // FreeSansBold9pt
+static const int DETAILS_TOP = 21;    // built-in 6x8 font
+static const int PRICE_BASE = 64;     // FreeSansBold24pt, 18pt if it doesn't fit
+static const int WAS_BASE = 42;       // FreeSans9pt, struck through
+static const int BARS_TOP = 72;
+static const int BARS_HEIGHT = 32;
+static const int BARS_TEXT_TOP = 107;
+static const int SALE_W = 30, SALE_H = 13;
+
+static void drawBarcode(uint16_t fg) {
+    const int n = assignment.barcodeModules;
+    if (!n) return;
+    const int W = display->width();
+    // Two pixels a module where it fits with its quiet zones (an EAN-13 does),
+    // so a scanner can read it; one otherwise.
+    const int scale = n * 2 + 2 * 9 * 2 <= W ? 2 : 1;
+    const int x0 = (W - n * scale) / 2;
+    for (int i = 0; i < n; i++)
+        if (assignment.barcodeBars[i / 8] & (0x80 >> (i % 8)))
+            display->fillRect(x0 + i * scale, BARS_TOP, scale, BARS_HEIGHT, fg);
+    display->setFont(NULL);
+    display->setCursor((W - 6 * (int)strlen(assignment.barcodeText)) / 2, BARS_TEXT_TOP);
+    display->print(assignment.barcodeText);
+}
+
 static void drawPrice(bool inverted) {
     uint16_t fg;
     startFrame(inverted, fg);
     const int W = display->width();
+    const bool sale = shown.regular > shown.cents;
     char buf[64];
 
-    display->setFont(&FreeSansBold9pt7b);
-    fitText(*assignment.name ? assignment.name : assignment.product, buf, sizeof buf, W - 2 * MARGIN);
-    line(18, buf);
-
-    char money[16];
-    snprintf(money, sizeof money, "$%lu.%02lu", (unsigned long)(shown.cents / 100),
-             (unsigned long)(shown.cents % 100));
-    display->setFont(&FreeSansBold24pt7b);
-    if (display->getTextWidth(money) > W - 2 * MARGIN)
-        display->setFont(&FreeSansBold18pt7b);
-    // No reason tag (the manager gave none): the price moves down into the
-    // space the reason line would have used, between the name and the footer.
-    line(*shown.reason ? 66 : 78, money);
-
-    if (*shown.reason) {
-        display->setFont(&FreeSans9pt7b);
-        fitText(shown.reason, buf, sizeof buf, W - 2 * MARGIN);
-        line(92, buf);
+    // SALE, inverted: e-ink has no colour, so black fill is its only highlight.
+    if (sale) {
+        const int x = W - MARGIN - SALE_W;
+        display->fillRect(x, 3, SALE_W, SALE_H, fg);
+        display->setFont(NULL);
+        display->setTextColor(inverted ? BLACK : WHITE);
+        display->setCursor(x + 3, 6);
+        display->print("SALE");
+        display->setTextColor(fg);
     }
 
-    footer(fg, assignment.product, assignment.labelId);
+    display->setFont(&FreeSansBold9pt7b);
+    fitText(*assignment.name ? assignment.name : assignment.product, buf, sizeof buf,
+            W - 2 * MARGIN - (sale ? SALE_W + 6 : 0));
+    line(NAME_BASE, buf);
+
+    if (*assignment.details) {
+        display->setFont(NULL);
+        fitText(assignment.details, buf, sizeof buf, W - 2 * MARGIN);
+        display->setCursor(MARGIN, DETAILS_TOP);
+        display->print(buf);
+    }
+
+    // The price large, and beside it the regular price struck through (on a
+    // sale) above the unit.
+    char now[16], was[16];
+    money(now, sizeof now, shown.cents);
+    money(was, sizeof was, shown.regular);
+    display->setFont(&FreeSans9pt7b);
+    int side = display->getTextWidth(assignment.unit);
+    if (sale) side = max(side, (int)display->getTextWidth(was));
+    display->setFont(&FreeSansBold24pt7b);
+    if (display->getTextWidth(now) + 6 + side > W - 2 * MARGIN)
+        display->setFont(&FreeSansBold18pt7b);
+    line(PRICE_BASE, now);
+    const int sx = MARGIN + display->getTextWidth(now) + 6;
+
+    display->setFont(&FreeSans9pt7b);
+    display->setCursor(sx, PRICE_BASE);
+    display->print(assignment.unit);
+    if (sale) {
+        display->setCursor(sx, WAS_BASE);
+        display->print(was);
+        const int ww = display->getTextWidth(was);
+        display->drawLine(sx - 1, WAS_BASE - 5, sx + ww, WAS_BASE - 5, fg);
+        display->drawLine(sx - 1, WAS_BASE - 4, sx + ww, WAS_BASE - 4, fg);
+    }
+
+    drawBarcode(fg);
     display->update();
 }
 
@@ -334,11 +428,16 @@ static void loadState() {
     prefs.getString("label", assignment.labelId, sizeof assignment.labelId);
     prefs.getString("product", assignment.product, sizeof assignment.product);
     prefs.getString("name", assignment.name, sizeof assignment.name);
+    prefs.getString("unit", assignment.unit, sizeof assignment.unit);
+    prefs.getString("details", assignment.details, sizeof assignment.details);
+    prefs.getString("bartext", assignment.barcodeText, sizeof assignment.barcodeText);
+    assignment.barcodeModules = prefs.getUChar("barn", 0);
+    prefs.getBytes("bars", assignment.barcodeBars, sizeof assignment.barcodeBars);
     setUpCache = *assignment.labelId;
     if (prefs.isKey("cents")) {
         shown.has = true;
         shown.cents = prefs.getULong("cents", 0);
-        prefs.getString("reason", shown.reason, sizeof shown.reason);
+        shown.regular = prefs.getULong("regular", 0);
     }
 }
 
@@ -346,16 +445,22 @@ static void saveAssignment() {
     prefs.putString("label", assignment.labelId);
     prefs.putString("product", assignment.product);
     prefs.putString("name", assignment.name);
+    prefs.putString("unit", assignment.unit);
+    prefs.putString("details", assignment.details);
+    prefs.putString("bartext", assignment.barcodeText);
+    prefs.putUChar("barn", assignment.barcodeModules);
+    prefs.putBytes("bars", assignment.barcodeBars, sizeof assignment.barcodeBars);
     setUpCache = *assignment.labelId;
 }
 
 static void saveShown() {
+    prefs.remove("reason");   // firmware 4 kept one
     if (shown.has) {
         prefs.putULong("cents", shown.cents);
-        prefs.putString("reason", shown.reason);
+        prefs.putULong("regular", shown.regular);
     } else {
         prefs.remove("cents");
-        prefs.remove("reason");
+        prefs.remove("regular");
     }
 }
 
@@ -401,7 +506,7 @@ static bool exchange(LinkReply &reply) {
     memcpy(c.device, myDevice, LINK_DEVICE_LEN);
     linkPut(c.label_id, LINK_ID_LEN, assignment.labelId);
     linkPut(c.product_id, LINK_ID_LEN, assignment.product);
-    c.shows = shown.has ? linkPriceVersion(shown.cents, shown.reason) : 0;
+    c.shows = shownVersion();
     c.battery_mv = batteryMv();
     c.seq = ++seq;
     c.flags = LINK_LISTENING | (buttonPressed ? LINK_BUTTON : 0);
@@ -422,7 +527,7 @@ static bool exchange(LinkReply &reply) {
             continue;
         }
         radioIrq = false;
-        uint8_t buf[128];
+        uint8_t buf[256];
         size_t len = radio.getPacketLength();
         if (len > sizeof buf) len = sizeof buf;
         st = radio.readData(buf, len);
@@ -467,8 +572,12 @@ static bool apply(const LinkReply &r) {
         linkGet(a.labelId, r.label_id, LINK_ID_LEN);
         linkGet(a.product, r.product_id, LINK_ID_LEN);
         linkGet(a.name, r.name, LINK_NAME_LEN);
-        if (strcmp(a.labelId, assignment.labelId) || strcmp(a.product, assignment.product) ||
-                strcmp(a.name, assignment.name)) {
+        linkGet(a.unit, r.unit, LINK_UNIT_LEN);
+        linkGet(a.details, r.details, LINK_DETAILS_LEN);
+        linkGet(a.barcodeText, r.barcode_text, LINK_BARCODE_TEXT_LEN);
+        a.barcodeModules = min((int)r.barcode_modules, 8 * LINK_BARCODE_BYTES);
+        memcpy(a.barcodeBars, r.barcode_bars, LINK_BARCODE_BYTES);
+        if (a != assignment) {
             Serial.printf("assigned: %s for %s \"%s\"\n", a.labelId,
                           *a.product ? a.product : "no product", a.name);
             // A different product: its old price must not stay under the new name.
@@ -486,12 +595,11 @@ static bool apply(const LinkReply &r) {
         Price p;
         p.has = true;
         p.cents = r.cents;
-        linkGet(p.reason, r.reason, LINK_REASON_LEN);
-        Serial.printf("gateway: $%lu.%02lu \"%s\" (heard us at %d dBm, SNR %d)\n",
+        p.regular = r.regular_cents > r.cents ? r.regular_cents : 0;
+        Serial.printf("gateway: $%lu.%02lu%s (heard us at %d dBm, SNR %d)\n",
                       (unsigned long)(p.cents / 100), (unsigned long)(p.cents % 100),
-                      p.reason, r.rssi_dbm, r.snr_db);
-        if (p.cents > 0 && (!shown.has ||
-                linkPriceVersion(p.cents, p.reason) != linkPriceVersion(shown.cents, shown.reason))) {
+                      p.regular ? " on sale" : "", r.rssi_dbm, r.snr_db);
+        if (p.cents > 0 && (!shown.has || p.cents != shown.cents || p.regular != shown.regular)) {
             shown = p;
             saveShown();
             changed = true;
