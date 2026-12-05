@@ -114,8 +114,15 @@ smoke: ## End-to-end check: publish a price, assert it lands downstream
 PYTHON ?= .venv/bin/python
 SOFTWARE := $(BASE) -f infra/compose/docker-compose.software.yml
 
-software: env ## Start simulator, forecasting, pricing, console and device emulator
+software: env ## Start simulator, forecasting, pricing, console and device emulator (LORA=1 e-ink bridge)
+	@# Stop the demo stack first: its fake publisher must not run beside the software workers.
+	@$(COMPOSE_ALL) down --remove-orphans
 	$(SOFTWARE) up -d --build --remove-orphans
+	@$(SOFTWARE) ps
+ifeq ($(LORA),1)
+	@echo "Stack is up. Starting the LoRa bridge (Ctrl-C stops the bridge only; 'make software-down' stops the stack)."
+	@$(MAKE) --no-print-directory lora
+endif
 
 software-down: env ## Stop the complete software stack and preserve its data
 	$(SOFTWARE) down
