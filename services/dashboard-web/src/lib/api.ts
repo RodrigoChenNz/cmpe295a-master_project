@@ -244,6 +244,10 @@ export const api = {
   pairLabel: (id: string, body: { product_id?: string | null; slot_code?: string | null }) =>
     post<LabelDetail & { warning?: string }>(`/api/labels/${id}/pair`, body),
 
+  /** Which optional extras the e-ink label shows, in order. */
+  setLabelExtras: (id: string, show: string[]) =>
+    put<LabelDetail>(`/api/labels/${id}/extras`, { show }),
+
   blinkLabel: (id: string, seconds = 3) =>
     post<BlinkResult>(`/api/labels/${id}/blink`, { seconds }),
   pairing: () => request<PairingState>('/api/labels/pairing'),

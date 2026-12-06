@@ -271,3 +271,34 @@
   font-size: var(--fs-xs);
   color: var(--ink-muted);
 }
+
+/* ── On the label: the extras checkboxes ── */
+.extras {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  margin: 12px 0 0;
+  padding: 0;
+  border: 0;
+}
+
+.extrasLegend {
+  width: 100%;
+  margin-bottom: 4px;
+  padding: 0;
+  font-size: var(--fs-xs);
+  color: var(--ink-muted);
+}
+
+.extra {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.extrasNote {
+  margin: 12px 0 0;
+  font-size: var(--fs-xs);
+  color: var(--ink-muted);
+}

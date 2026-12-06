@@ -133,6 +133,11 @@ export interface Product {
   priced_at: string | null;
   previous_price: string | null;
   margin_pct: number | null;
+  /** On the e-ink label: how it is sold, its everyday price (a lower
+   *  approved price shows as a sale) and its origin. Product detail only. */
+  unit?: string;
+  regular_price?: string | null;
+  origin?: string | null;
   last_change_dir: 'up' | 'down' | 'flat' | null;
   stock_health: StockHealth | null;
   pending_count: number;
@@ -203,6 +208,9 @@ export interface NewProductBody {
   price: string | null;
   agent_excluded: boolean;
   location_id?: string | null;
+  unit?: string;
+  regular_price?: string | null;
+  origin?: string | null;
 }
 
 /* ── Suggestions ──────────────────────────────────────────────────────── */
@@ -349,6 +357,17 @@ export interface Label {
   /** The tag behind the label: its radio's factory address, 12 hex digits.
    *  Null for a label with no tag (the demo seed's, or one whose tag was removed). */
   device_id?: string | null;
+  /** The optional extras the e-ink label shows, in order (lib/einkLabel.ts). */
+  show_extras?: string[];
+  /** The product's fields the e-ink label draws. Label detail only. */
+  unit?: string | null;
+  regular_price?: string | null;
+  upc?: string | null;
+  origin?: string | null;
+  stock_on_hand?: number | null;
+  sku?: string | null;
+  category?: string | null;
+  current_price?: string | null;
 }
 
 /** A tag heard while "Add labels" is open that isn't set up yet. */

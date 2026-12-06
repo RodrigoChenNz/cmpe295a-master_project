@@ -29,6 +29,7 @@ import { shelfLine1, shelfLine2 } from '../lib/format';
 import { useDebounced, useResource } from '../lib/useStream';
 import type { LabelKind, NewProductBody, ProductDetail } from '../lib/types';
 import { ShelfDisplay } from './ShelfDisplay';
+import { einkContent } from '../lib/einkLabel';
 import { LocationPicker } from './LocationPicker';
 import { Button, Modal } from './ui';
 import s from './AddProductModal.module.css';
@@ -51,11 +52,15 @@ interface Draft {
   cost: string;
   stock: string;
   displayName: string;
+  unit: string;
+  regularPrice: string;
+  origin: string;
 }
 
 const EMPTY: Draft = {
   name: '', category: '', sku: '', upc: '', brand: '',
   supplier: '', price: '', cost: '', stock: '', displayName: '',
+  unit: 'each', regularPrice: '', origin: '',
 };
 
 interface Props {
@@ -176,6 +181,9 @@ export function AddProductModal({ categories, canSetPrice, onClose, onCreated }:
         price: canSetPrice && draft.price.trim() ? draft.price.trim() : null,
         agent_excluded: false,
         location_id: locationId,
+        unit: draft.unit.trim() || 'each',
+        regular_price: draft.regularPrice.trim() || null,
+        origin: draft.origin.trim() || null,
       };
       onCreated(await api.createProduct(body));
     } catch (err) {
@@ -295,6 +303,37 @@ export function AddProductModal({ categories, canSetPrice, onClose, onCreated }:
             </Field>
           </div>
 
+          {/* On an e-ink label beside the price; a regular price above the
+              approved one shows as a sale. */}
+          <div className={s.row2}>
+            <Field label="Sold by (unit)" hint="each, per lb, 6-pack">
+              <input
+                className={`field ${s.input}`}
+                value={draft.unit}
+                maxLength={8}
+                onChange={(e) => set('unit', e.target.value)}
+              />
+            </Field>
+            <Field label="Regular price" hint="Optional. A lower price shows as a sale">
+              <input
+                className={`field ${s.mono}`}
+                inputMode="decimal"
+                placeholder="4.99"
+                value={draft.regularPrice}
+                onChange={(e) => set('regularPrice', e.target.value)}
+              />
+            </Field>
+          </div>
+          <Field label="Origin" hint="Optional. Shown on a label only if chosen there">
+            <input
+              className={`field ${s.input}`}
+              placeholder="France"
+              value={draft.origin}
+              maxLength={40}
+              onChange={(e) => set('origin', e.target.value)}
+            />
+          </Field>
+
           <Field
             label="Location"
             hint="Optional. You can link it later from Locations or the product page."
@@ -390,9 +429,10 @@ export function AddProductModal({ categories, canSetPrice, onClose, onCreated }:
               kind={kind}
               line1={shelfLine1(displayName)}
               line2={shelfLine2(draft.price || null, 'New product')}
-              fullName={draft.name}
-              price={draft.price || null}
-              brand={draft.brand || null}
+              eink={einkContent(
+                { name: draft.name, unit: draft.unit, regular_price: draft.regularPrice, upc: draft.upc },
+                draft.price || null,
+              )}
               size="sm"
               caption="Written when the label is paired"
               // The block above already shows N / 16, and two counters

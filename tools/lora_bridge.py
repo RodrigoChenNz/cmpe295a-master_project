@@ -62,6 +62,10 @@ SUBSCRIPTIONS = (PRICE_TOPIC, BLINK_TOPIC, CONFIG_TOPIC, PAIRING_TOPIC)
 ID_LEN = 11          # edge/common/shelf_link.h: 12-byte fields, NUL-padded
 REASON_LEN = 16      # contracts/price.schema.json: reason_tag maxLength
 NAME_LEN = 32        # shelf_link.h: the product name on the glass
+UNIT_LEN = 8         # shelf_link.h: fixed fields, NUL-terminated only if shorter
+DETAILS_LEN = 40
+BARCODE_TEXT_LEN = 13
+BARCODE_MODULES = 96
 DEVICE_RE = re.compile(r"^[0-9A-F]{12}$")
 PING_EVERY = 5.0     # the gateway shows "not connected" after 12 s of silence
 CONFIG_SETTLE_SECS = 3.0  # retained configs arrive within this of subscribing
@@ -85,19 +89,35 @@ def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
-def price_version(cents: int, reason: str) -> int:
-    """linkPriceVersion() in edge/common/shelf_link.h, which must stay in step.
+def _fnv(h: int, data: bytes) -> int:
+    for b in data:
+        h = ((h ^ b) * 16777619) & 0xFFFFFFFF
+    return h
 
-    It identifies a price as a label draws it, so the version a label reports
-    can be matched to the price, and the decision, it is showing."""
-    h = 2166136261
-    for i in range(4):
-        h ^= (cents >> (8 * i)) & 0xFF
-        h = (h * 16777619) & 0xFFFFFFFF
-    for b in reason.encode()[:REASON_LEN]:
-        h ^= b
-        h = (h * 16777619) & 0xFFFFFFFF
+
+def _fnv_text(h: int, text: str, limit: int) -> int:
+    h = _fnv(h, text.encode()[:limit].split(b"\0")[0])
+    return ((h ^ 0xFF) * 16777619) & 0xFFFFFFFF
+
+
+def shown_version(cents: int, regular_cents: int, unit: str, details: str,
+                  barcode_text: str) -> int:
+    """linkShownVersion() in edge/common/shelf_link.h, which must stay in step.
+
+    It identifies what a label draws besides its name, so the version a label
+    reports can be matched to the price, and the decision, it is showing."""
+    h = _fnv(2166136261, cents.to_bytes(4, "little") + regular_cents.to_bytes(4, "little"))
+    h = _fnv_text(h, unit, UNIT_LEN)
+    h = _fnv_text(h, details, DETAILS_LEN)
+    h = _fnv_text(h, barcode_text, BARCODE_TEXT_LEN)
     return h or 1
+
+
+def label_version(cents: int, config: dict) -> int:
+    """What this label's glass shows for `cents`: on sale only below the regular price."""
+    regular = config["regular_cents"] if config["regular_cents"] > cents else 0
+    return shown_version(cents, regular, config["unit"], config["details"],
+                         config["barcode_text"])
 
 
 # The label firmware's board, in the top two bits of its version byte.
@@ -250,13 +270,14 @@ class Bridge:
         self.gateway = Gateway()
         self.not_gateways: set[tuple[str, str | None]] = set()
         self.mqtt: aiomqtt.Client | None = None
-        # product_id -> (cents, reason): the retained prices, replayed to a
-        # gateway that has just booted with an empty table.
-        self.prices: dict[str, tuple[int, str]] = {}
-        # product_id -> {version: (cents, decision_id)}: every price seen, so a
-        # label reporting an older version can still be said to show it.
-        self.history: dict[str, dict[int, tuple[int, str | None]]] = {}
-        # label_id -> {"device", "product_id", "name"}: the retained configs.
+        # product_id -> cents: the retained prices, replayed to a gateway that
+        # has just booted with an empty table.
+        self.prices: dict[str, int] = {}
+        # product_id -> {cents: decision_id}: every price seen, so a label
+        # reporting an older version can still be said to show it.
+        self.history: dict[str, dict[int, str | None]] = {}
+        # label_id -> {"device", "product_id", "name", "unit", ...}: the
+        # retained configs, as the gateway is sent them.
         self.configs: dict[str, dict] = {}
         # True once the retained configs have had time to arrive after
         # connecting. Until then a missing config means "not here yet", not
@@ -281,15 +302,12 @@ class Bridge:
             log(f"publish to {topic} failed: {exc}")
 
     def send_price(self, product_id: str) -> None:
-        cents, reason = self.prices[product_id]
         self.gateway.send(
-            {"t": "price", "product_id": product_id, "cents": cents, "reason": reason}
+            {"t": "price", "product_id": product_id, "cents": self.prices[product_id]}
         )
 
     def send_assign(self, label_id: str) -> None:
-        c = self.configs[label_id]
-        self.gateway.send({"t": "assign", "device": c["device"], "label_id": label_id,
-                           "product_id": c["product_id"], "name": c["name"]})
+        self.gateway.send({"t": "assign", "label_id": label_id, **self.configs[label_id]})
 
     # ── MQTT -> gateway ──
 
@@ -326,9 +344,10 @@ class Bridge:
             return
 
         cents = int(price * 100)
-        self.prices[product_id] = (cents, reason)
-        self.history.setdefault(product_id, {})[price_version(cents, reason)] = (
-            cents, msg.get("decision_id"))
+        self.prices[product_id] = cents
+        history = self.history.setdefault(product_id, {})
+        history.pop(cents, None)   # re-inserted last: the newest decision at that price
+        history[cents] = msg.get("decision_id")
         self.send_price(product_id)
         said = f'"{reason}"' if reason else "(no reason)"
         log(f"{product_id}: price {money(cents)} {said}"
@@ -347,18 +366,38 @@ class Bridge:
             msg = json.loads(payload)
             device = str(msg["device_id"]).upper()
             product_id = msg.get("product_id") or ""
-            name = glass_name(msg.get("display_name") or "")
-        except (json.JSONDecodeError, KeyError, TypeError, AttributeError) as exc:
+            # The console composes the rest (dashboard-api app/label_content.py);
+            # a config from an older console has none of it.
+            config = {
+                "device": device,
+                "product_id": product_id,
+                "name": glass_name(msg.get("name") or msg.get("display_name") or ""),
+                "unit": glass_name(msg.get("unit") or "")[:UNIT_LEN],
+                "regular_cents": int(msg.get("regular_cents") or 0),
+                "details": glass_name(msg.get("details") or "")[:DETAILS_LEN],
+                "barcode_text": str(msg.get("barcode_text") or ""),
+                "barcode_bars": str(msg.get("barcode_bars") or ""),
+                "barcode_modules": int(msg.get("barcode_modules") or 0),
+            }
+        except (json.JSONDecodeError, KeyError, TypeError, AttributeError, ValueError) as exc:
             log(f"{topic}: malformed config ignored ({exc})")
             return
         if not DEVICE_RE.match(device) or len(label_id) > ID_LEN or len(product_id) > ID_LEN:
             log(f"{topic}: config ignored, bad device or id")
             return
+        modules = config["barcode_modules"]
+        if (not 0 <= modules <= BARCODE_MODULES
+                or len(config["barcode_bars"]) != 2 * ((modules + 7) // 8)
+                or not re.fullmatch(r"[0-9A-Fa-f]*", config["barcode_bars"])
+                or len(config["barcode_text"]) > BARCODE_TEXT_LEN):
+            log(f"{topic}: barcode ignored, it doesn't fit the radio")
+            config.update(barcode_text="", barcode_bars="", barcode_modules=0)
+        name = config["name"]
         old = self.configs.get(label_id)
         if old and old["device"] != device:
             # A tag replaced: the old one stops being this label.
             self.gateway.send({"t": "forget", "device": old["device"]})
-        self.configs[label_id] = {"device": device, "product_id": product_id, "name": name}
+        self.configs[label_id] = config
         self.send_assign(label_id)
         log(f"{label_id}: device {device}, {product_id or 'no product'}"
             f"{f' ({name})' if name else ''}")
@@ -470,7 +509,14 @@ class Bridge:
     def shelf_report(self, m: dict, pct: int | None, firmware: str) -> dict:
         """A ShelfReport (contracts/shelf.schema.json, draft)."""
         label, product, shows = m["label_id"], m["product_id"] or None, m["shows"]
-        shown = self.history.get(product or "", {}).get(shows) if shows else None
+        config = self.configs.get(label)
+        shown = None
+        if shows and config:
+            # Newest first: the same glass can follow from two decisions at one price.
+            for cents, decision_id in reversed(self.history.get(product or "", {}).items()):
+                if label_version(cents, config) == shows:
+                    shown = (cents, decision_id)
+                    break
         if shows and self.rendered.get(label, (None,))[0] != shows:
             self.rendered[label] = (shows, now_iso())
         return {

@@ -7,6 +7,7 @@ import { dateTime, labelDisplayName, money, relative, isManagerRole } from '../l
 import { useResource } from '../lib/useStream';
 import { usePageChrome, useShell, useStreamEvents } from '../components/AppShell';
 import { ShelfDisplay } from '../components/ShelfDisplay';
+import { EXTRAS, EXTRA_WORDS, einkContent } from '../lib/einkLabel';
 import {
   Battery, Button, ConfirmModal, ErrorState, SignalBars, SkeletonRows, StatusTag,
 } from '../components/ui';
@@ -69,6 +70,21 @@ export function LabelDetail() {
   const { pushes, events, shelf_render, as_published_at } = res.data;
   const lastPush = pushes[0] ?? null;
   const slot = slotDraft ?? label.slot_code ?? '';
+  const extras = label.show_extras ?? [];
+  const eink = einkContent(
+    { ...label, name: label.product_name },
+    lastPush?.price ?? label.current_price ?? null,
+    extras,
+  );
+
+  // Ticking one on adds it at the end: the line shows them in the order chosen.
+  const toggleExtra = (key: string) =>
+    act(`extra-${key}`, async () => {
+      const next = extras.includes(key) ? extras.filter((k) => k !== key) : [...extras, key];
+      await api.setLabelExtras(label.label_id, next);
+      toast(`${label.label_id} updated. The label redraws at its next check-in.`);
+      res.reload();
+    });
 
   const act = async (what: string, fn: () => Promise<void>) => {
     setBusy(what);
@@ -158,10 +174,7 @@ export function LabelDetail() {
                 kind={label.kind}
                 line1={label.rendered_line1 ?? shelf_render.line1}
                 line2={label.rendered_line2 ?? shelf_render.line2}
-                fullName={label.product_name ?? label.label_id}
-                price={lastPush?.price ?? null}
-                brand={label.brand ?? null}
-                slot={label.slot_code}
+                eink={eink}
                 size={label.kind === 'eink' ? 'md' : 'lg'}
                 publishedAt={as_published_at}
                 caption={label.rendered_at ? `${label.emulated ? 'Emulator' : 'Device'} reported render ${relative(label.rendered_at)}` : 'Shelf render — awaiting acknowledgement'}
@@ -221,6 +234,41 @@ export function LabelDetail() {
             </Button>
           </div>
         </section>
+
+        {/* ── What the e-ink label shows ─────────────────────────────── */}
+        {label.kind === 'eink' && label.product_id && (
+          <section className="card">
+            <div className={s.cardHead}>
+              <h2 className={s.cardTitle}>On the label</h2>
+              <span className={s.cardMeta}>Name, price, unit and barcode are always shown</span>
+            </div>
+            <fieldset className={s.extras} disabled={!canEdit || busy !== null}>
+              <legend className={s.extrasLegend}>
+                Extra details, under the price, in the order you tick them
+              </legend>
+              {EXTRAS.map((key) => (
+                <label key={key} className={s.extra}>
+                  <input
+                    type="checkbox"
+                    checked={extras.includes(key)}
+                    onChange={() => toggleExtra(key)}
+                  />
+                  {EXTRA_WORDS[key]}
+                </label>
+              ))}
+            </fieldset>
+            <p className={s.extrasNote}>
+              {!eink.bars
+                ? 'No barcode: give the product an 8, 12 or 13-digit UPC/EAN on its page.'
+                : !eink.barcodeValid
+                  ? `The barcode is drawn, but ${eink.barcodeText} has the wrong last (check) digit, so a scanner won't read it.`
+                  : `Barcode ${eink.barcodeText}.`}{' '}
+              {eink.regular
+                ? 'On sale: the approved price is below the regular price.'
+                : 'Set a regular price on the product page to show a sale.'}
+            </p>
+          </section>
+        )}
 
         {/* ── Connection history ─────────────────────────────────────── */}
         <section className={`card ${s.history}`}>

@@ -412,7 +412,11 @@ async def get_label(
 ) -> dict:
     label = await db.fetchrow(
         """SELECT l.*, p.name AS product_name, p.display_name, p.brand,
-                  p.unit_cost, loc.name AS location_name,
+                  p.unit_cost, p.unit, p.regular_price, p.upc, p.origin,
+                  p.stock_on_hand, p.sku, p.category,
+                  (SELECT price FROM price_history ph WHERE ph.product_id = l.product_id
+                    ORDER BY ts DESC LIMIT 1) AS current_price,
+                  loc.name AS location_name,
                   lp.path AS location_path,
                   p.location_id AS product_location_id,
                   plp.path AS product_location_path
@@ -746,3 +750,30 @@ async def blink(
         "note": "No label acknowledges a command, so this reports only that the "
                 "message left the service.",
     }
+
+
+class ExtrasBody(BaseModel):
+    # In the order they show on the label's one line of extras.
+    show: list[Literal["brand", "origin", "stock", "sku", "category"]] = Field(max_length=5)
+
+
+@router.put("/{label_id}/extras")
+async def set_extras(
+    label_id: str,
+    body: ExtrasBody,
+    user: Annotated[auth.CurrentUser, Depends(auth.require_editor)],
+) -> dict:
+    """Choose which optional details an e-ink label shows under the name.
+
+    Name, price, unit and barcode are always on it; these are the extras. The
+    label's retained config carries them, so it is published again."""
+    show = list(dict.fromkeys(body.show))
+    updated = await db.fetchval(
+        "UPDATE shelf_labels SET show_extras = $2 WHERE label_id = $1 RETURNING label_id",
+        label_id, show,
+    )
+    if updated is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "No such label.")
+    await gate.publish_label_config(label_id)
+    bus.emit("labels", changed=[label_id], action="extras")
+    return await get_label(label_id, user)

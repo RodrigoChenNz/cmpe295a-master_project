@@ -15,10 +15,14 @@
 //
 //   label   --CHECKIN-->  gateway     "I'm device D, showing price version V"
 //   label  <--REPLY-----  gateway     "you are SHLF-0108 for SKU-002, Sourdough
-//                                      Loaf 800g, and its price is $3.49"
+//                                      Loaf 800g, $3.49 each (regular $3.99),
+//                                      with this barcode and these extras"
 //
-// The label saves any change to its assignment, compares the price with what
-// its glass shows, and redraws only if something differs. Its next check-in
+// The label saves any change to its assignment, compares what it was sent with
+// what its glass shows, and redraws only if something differs. Everything on
+// the glass is composed above the radio (services/dashboard-api/app/
+// label_content.py): the label draws the fields it gets, the barcode included,
+// as a ready-made row of bars. Its next check-in
 // reports the new version, which is how the gateway learns the price reached
 // the shelf.
 //
@@ -44,9 +48,9 @@
 #include <string.h>
 
 // ---- radio settings ----
-// US915 ISM band. SF7 at 125 kHz keeps a reply under 200 ms of airtime, well
-// inside the 400 ms per-transmission dwell limit for this band, and still
-// carries across a store floor.
+// US915 ISM band. SF7 at 125 kHz keeps a 154-byte reply near 250 ms of
+// airtime, inside the 400 ms per-transmission dwell limit for this band, and
+// still carries across a store floor. A reply can't grow past about 250 bytes.
 #define LINK_FREQ_MHZ   915.0
 #define LINK_BW_KHZ     125.0
 #define LINK_SF         7
@@ -77,12 +81,16 @@
 #define LINK_MAGIC_1  'Q'
 // 2: check-in flags and the doorbell; 3: wake-on-radio doorbell;
 // 4: addressed by device ID, assignment in the reply, broadcast doorbell
-#define LINK_VERSION  4
+// 5: unit, regular price, extras and barcode in the reply; no reason tag
+#define LINK_VERSION  5
 
 #define LINK_DEVICE_LEN 6          // ESP32 factory MAC
 #define LINK_ID_LEN     12         // "SHLF-0108" / "SKU-002", NUL-padded
-#define LINK_REASON_LEN 16         // reason_tag; NUL-terminated only if shorter
-#define LINK_NAME_LEN   32         // product name on the glass; same rule
+#define LINK_NAME_LEN   32         // product name on the glass; NUL-terminated only if shorter
+#define LINK_UNIT_LEN   8          // "each", "per lb"; same rule
+#define LINK_DETAILS_LEN 40        // the manager's chosen extras, " | "-separated; same rule
+#define LINK_BARCODE_TEXT_LEN 13   // EAN-13 digits under the bars; same rule
+#define LINK_BARCODE_BYTES 12      // up to 96 modules, first in the top bit
 
 enum : uint8_t {
     LINK_CHECKIN = 1,
@@ -95,8 +103,8 @@ enum : uint8_t {
 #define LINK_BUTTON    0x02        // its button was just pressed: "this is the one in my hand"
 
 // Reply flags
-#define LINK_HAS_PRICE 0x01        // cents and reason are the current price of its product
-#define LINK_ASSIGNED  0x02        // label_id, product_id and name are its assignment
+#define LINK_HAS_PRICE 0x01        // cents (and regular_cents) are the current price of its product
+#define LINK_ASSIGNED  0x02        // label_id, product_id, name and what follows are its assignment
 #define LINK_FORGET    0x04        // the console removed this device: back to "Not set up"
 
 #pragma pack(push, 1)
@@ -111,7 +119,7 @@ struct LinkCheckin {
     uint8_t device[LINK_DEVICE_LEN];
     char label_id[LINK_ID_LEN];    // "" until assigned
     char product_id[LINK_ID_LEN];  // "" if it has no product
-    uint32_t shows;                // linkPriceVersion() of the glass; 0 = no price
+    uint32_t shows;                // linkShownVersion() of the glass; 0 = no price
     uint16_t battery_mv;           // 0 = unknown
     uint16_t seq;                  // per label; the reply echoes it
     uint8_t flags;
@@ -125,12 +133,17 @@ struct LinkReply {
     uint8_t flags;
     uint8_t blink_secs;            // 0 = no blink requested
     uint32_t cents;
-    char reason[LINK_REASON_LEN];
+    uint32_t regular_cents;        // above cents: on sale, shown struck through; else 0
     int8_t rssi_dbm;               // how the gateway heard this check-in
     int8_t snr_db;
     char label_id[LINK_ID_LEN];
     char product_id[LINK_ID_LEN];
     char name[LINK_NAME_LEN];
+    char unit[LINK_UNIT_LEN];
+    char details[LINK_DETAILS_LEN];          // "" = no extras
+    char barcode_text[LINK_BARCODE_TEXT_LEN];
+    uint8_t barcode_modules;                 // 0 = no barcode; 95 EAN-13, 67 EAN-8
+    uint8_t barcode_bars[LINK_BARCODE_BYTES];
 };
 
 struct LinkDoorbell {
@@ -140,7 +153,7 @@ struct LinkDoorbell {
 #pragma pack(pop)
 
 static_assert(sizeof(LinkCheckin) == 44, "check-in layout changed");
-static_assert(sizeof(LinkReply) == 92, "reply layout changed");
+static_assert(sizeof(LinkReply) == 154, "reply layout changed");
 static_assert(sizeof(LinkDoorbell) == 10, "doorbell layout changed");
 
 static inline void linkHeader(LinkHeader &h, uint8_t type) {
@@ -194,20 +207,39 @@ static inline void linkGet(char *out, const char *field, size_t n) {
     out[n] = '\0';
 }
 
-// Identifies a price as the label would draw it. Both sides compute it the
-// same way, so "the label shows version V" can be checked against "the current
-// price is version V" without sending the price back. Never 0, which means
-// "nothing shown". tools/lora_bridge.py has a copy (price_version) that must
-// stay in step.
-static inline uint32_t linkPriceVersion(uint32_t cents, const char *reason) {
+// Identifies what a label draws besides its name: price, sale, unit, extras
+// and barcode. Both sides compute it the same way, so "the label shows version
+// V" can be checked against "the current content is version V" without sending
+// it back. Never 0, which means "nothing shown". tools/lora_bridge.py has a
+// copy (shown_version) that must stay in step. Strings are hashed up to their
+// field length or first NUL.
+static inline uint32_t linkHashBytes(uint32_t h, const void *p, size_t n) {
+    for (size_t i = 0; i < n; i++) {
+        h ^= ((const uint8_t *)p)[i];
+        h *= 16777619u;
+    }
+    return h;
+}
+
+static inline uint32_t linkHashText(uint32_t h, const char *s, size_t n) {
+    size_t len = 0;
+    while (len < n && s[len]) len++;
+    h = linkHashBytes(h, s, len);
+    h ^= 0xFF;                     // a separator, so "ab"+"c" differs from "a"+"bc"
+    return h * 16777619u;
+}
+
+static inline uint32_t linkShownVersion(uint32_t cents, uint32_t regularCents, const char *unit,
+                                        const char *details, const char *barcodeText) {
     uint32_t h = 2166136261u;
+    uint8_t le[8];
     for (int i = 0; i < 4; i++) {
-        h ^= (uint8_t)(cents >> (8 * i));
-        h *= 16777619u;
+        le[i] = (uint8_t)(cents >> (8 * i));
+        le[4 + i] = (uint8_t)(regularCents >> (8 * i));
     }
-    for (size_t i = 0; i < LINK_REASON_LEN && reason[i]; i++) {
-        h ^= (uint8_t)reason[i];
-        h *= 16777619u;
-    }
+    h = linkHashBytes(h, le, sizeof le);
+    h = linkHashText(h, unit, LINK_UNIT_LEN);
+    h = linkHashText(h, details, LINK_DETAILS_LEN);
+    h = linkHashText(h, barcodeText, LINK_BARCODE_TEXT_LEN);
     return h ? h : 1;
 }

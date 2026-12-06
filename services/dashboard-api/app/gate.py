@@ -23,7 +23,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any
 
-from . import bus, db
+from . import bus, db, label_content
 from .db import money_num
 
 log = logging.getLogger("shelfiq.gate")
@@ -252,28 +252,51 @@ async def publish_label_config(label_id: str) -> bool:
     blink, only the console and the edge read it. Does nothing for a label
     with no device; `clear_label_config` is the way to take one away.
     """
+    payload = await label_config(label_id)
+    if payload is None:
+        return False
+    now = datetime.now(timezone.utc)
+    return await bus.publish(
+        f"retail/label/{label_id}/config",
+        {**payload, "ts": now.isoformat().replace("+00:00", "Z")},
+        qos=1,
+        retain=True,
+    )
+
+
+async def label_config(label_id: str) -> dict[str, Any] | None:
+    """The retained config for a label with a device, without its timestamp:
+    which device it is, its product, and what the glass shows besides the
+    price (app/label_content.py). None for a label with no device."""
     row = await db.fetchrow(
-        """SELECT l.device_id, l.product_id, p.name
+        """SELECT l.device_id, l.product_id, l.show_extras, p.name, p.unit,
+                  p.regular_price, p.upc, p.brand, p.origin, p.stock_on_hand,
+                  p.sku, p.category
              FROM shelf_labels l
              LEFT JOIN products p ON p.product_id = l.product_id
             WHERE l.label_id = $1""",
         label_id,
     )
     if row is None or row["device_id"] is None:
-        return False
-    now = datetime.now(timezone.utc)
-    return await bus.publish(
-        f"retail/label/{label_id}/config",
-        {
-            "label_id": label_id,
-            "device_id": row["device_id"],
-            "product_id": row["product_id"],
-            "display_name": row["name"],
-            "ts": now.isoformat().replace("+00:00", "Z"),
-        },
-        qos=1,
-        retain=True,
-    )
+        return None
+    content = label_content.label_content(dict(row), row["show_extras"]) if row["product_id"] else {}
+    return {
+        "label_id": label_id,
+        "device_id": row["device_id"],
+        "product_id": row["product_id"],
+        "display_name": row["name"],
+        **content,
+    }
+
+
+async def republish_product_labels(product_id: str) -> None:
+    """A product's name, unit, regular price or barcode changed: its label's
+    config carries them, so it goes out again."""
+    for label_id in await db.fetch(
+        "SELECT label_id FROM shelf_labels WHERE product_id = $1 AND device_id IS NOT NULL",
+        product_id,
+    ):
+        await publish_label_config(label_id["label_id"])
 
 
 async def clear_label_config(label_id: str) -> bool:

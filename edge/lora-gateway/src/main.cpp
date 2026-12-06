@@ -18,9 +18,12 @@
  *
  *   bridge -> gateway   {"t":"who"}                       answer with hello
  *                       {"t":"ping"}                      the bridge is alive
- *                       {"t":"price","product_id":"SKU-002","cents":349,"reason":"Competitor up"}
+ *                       {"t":"price","product_id":"SKU-002","cents":349}
  *                       {"t":"assign","device":"80B54EDCA3D4","label_id":"SHLF-0108",
- *                        "product_id":"SKU-002","name":"Sourdough Loaf 800g"}
+ *                        "product_id":"SKU-002","name":"Sourdough Loaf 800g",
+ *                        "unit":"each","regular_cents":399,"details":"Origin France",
+ *                        "barcode_text":"5010024001231","barcode_modules":95,
+ *                        "barcode_bars":"A1B2..."}       bars: hex, first module in the top bit
  *                       {"t":"forget","device":"80B54EDCA3D4"}
  *                       {"t":"join"}                      ring every label not set up
  *                       {"t":"blink","label_id":"SHLF-0108","seconds":3}
@@ -39,7 +42,7 @@
 
 #include "shelf_link.h"
 
-#define FW_VERSION "gw-0.2"
+#define FW_VERSION "gw-0.3"
 
 #ifndef GW_BOARD
 #define GW_BOARD "v3"
@@ -84,8 +87,6 @@ U8G2_SSD1306_128X64_NONAME_F_HW_I2C oled(U8G2_R0, PIN_OLED_RST, PIN_OLED_SCL, PI
 struct ProductPrice {
     char id[LINK_ID_LEN + 1];
     uint32_t cents;
-    char reason[LINK_REASON_LEN + 1];
-    uint32_t version;
 };
 static const int MAX_PRICES = 128;
 ProductPrice prices[MAX_PRICES];
@@ -100,9 +101,16 @@ struct Device {
     char labelId[LINK_ID_LEN + 1];
     char product[LINK_ID_LEN + 1];
     char name[LINK_NAME_LEN + 1];
+    // What the glass shows besides name and price, composed by the console.
+    char unit[LINK_UNIT_LEN + 1];
+    char details[LINK_DETAILS_LEN + 1];
+    char barcodeText[LINK_BARCODE_TEXT_LEN + 1];
+    uint8_t barcodeModules;
+    uint8_t barcodeBars[LINK_BARCODE_BYTES];
+    uint32_t regularCents;
     // What the label last told us.
     uint32_t lastMs;       // 0 = not heard since this gateway booted
-    uint32_t shows;        // price version on its glass
+    uint32_t shows;        // linkShownVersion() of its glass
     int16_t rssi;
     bool listening;
     // 'k' showing the current price, 'n' sent a newer one, '-' no price known,
@@ -217,6 +225,16 @@ static const char *shortName(const Device &d) {
     return buf;
 }
 
+// A sale only while the approved price is below the regular one.
+static uint32_t regularFor(const Device &d, const ProductPrice &p) {
+    return d.regularCents > p.cents ? d.regularCents : 0;
+}
+
+// What this device's glass should show, as linkShownVersion() identifies it.
+static uint32_t versionFor(const Device &d, const ProductPrice &p) {
+    return linkShownVersion(p.cents, regularFor(d, p), d.unit, d.details, d.barcodeText);
+}
+
 // ---- doorbells ----
 
 static bool canRing(const Device &d) {
@@ -237,7 +255,7 @@ static void ring(Device &d) {
 static void ringFor(const ProductPrice &p) {
     for (int i = 0; i < nDevices; i++) {
         Device &d = devices[i];
-        if (d.assigned && strcmp(d.product, p.id) == 0 && d.shows != p.version) {
+        if (d.assigned && strcmp(d.product, p.id) == 0 && d.shows != versionFor(d, p)) {
             d.state = 'n';
             ring(d);
         }
@@ -303,9 +321,8 @@ static void sendHello() {
 
 static void onPrice(JsonDocument &doc, const char *line) {
     const char *id = doc["product_id"] | "";
-    const char *reason = doc["reason"] | "";
     uint32_t cents = doc["cents"] | 0;
-    if (!*id || strlen(id) > LINK_ID_LEN || strlen(reason) > LINK_REASON_LEN || !cents) {
+    if (!*id || strlen(id) > LINK_ID_LEN || !cents) {
         Serial.printf("# bad price command ignored: %s\n", line);
         return;
     }
@@ -319,9 +336,7 @@ static void onPrice(JsonDocument &doc, const char *line) {
         strlcpy(p->id, id, sizeof p->id);
     }
     p->cents = cents;
-    strlcpy(p->reason, reason, sizeof p->reason);
-    p->version = linkPriceVersion(cents, p->reason);
-    Serial.printf("# price %s %lu \"%s\"\n", id, (unsigned long)cents, p->reason);
+    Serial.printf("# price %s %lu\n", id, (unsigned long)cents);
     ringFor(*p);
 }
 
@@ -330,8 +345,24 @@ static void onAssign(JsonDocument &doc, const char *line) {
     const char *labelId = doc["label_id"] | "";
     const char *product = doc["product_id"] | "";
     const char *name = doc["name"] | "";
+    const char *unit = doc["unit"] | "";
+    const char *details = doc["details"] | "";
+    const char *barcodeText = doc["barcode_text"] | "";
+    const char *barsHex = doc["barcode_bars"] | "";
+    int modules = doc["barcode_modules"] | 0;
+    uint32_t regular = doc["regular_cents"] | 0;
+    uint8_t bars[LINK_BARCODE_BYTES] = {};
+    bool barsOk = modules >= 0 && modules <= 8 * LINK_BARCODE_BYTES &&
+                  strlen(barsHex) == 2 * (size_t)((modules + 7) / 8);
+    for (int i = 0; barsOk && i < (modules + 7) / 8; i++) {
+        unsigned v;
+        barsOk = sscanf(barsHex + 2 * i, "%2X", &v) == 1;
+        bars[i] = (uint8_t)v;
+    }
     if (!linkParseDevice(addr, doc["device"] | "") || !*labelId ||
-            strlen(labelId) > LINK_ID_LEN || strlen(product) > LINK_ID_LEN) {
+            strlen(labelId) > LINK_ID_LEN || strlen(product) > LINK_ID_LEN ||
+            strlen(unit) > LINK_UNIT_LEN || strlen(details) > LINK_DETAILS_LEN ||
+            strlen(barcodeText) > LINK_BARCODE_TEXT_LEN || !barsOk) {
         Serial.printf("# bad assign command ignored: %s\n", line);
         return;
     }
@@ -346,12 +377,21 @@ static void onAssign(JsonDocument &doc, const char *line) {
     }
     Device &d = device(addr);
     bool changed = !d.assigned || strcmp(d.labelId, labelId) || strcmp(d.product, product) ||
-                   strncmp(d.name, name, LINK_NAME_LEN);
+                   strncmp(d.name, name, LINK_NAME_LEN) || strcmp(d.unit, unit) ||
+                   strcmp(d.details, details) || strcmp(d.barcodeText, barcodeText) ||
+                   d.barcodeModules != modules || memcmp(d.barcodeBars, bars, sizeof bars) ||
+                   d.regularCents != regular;
     d.assigned = true;
     d.forget = false;
     strlcpy(d.labelId, labelId, sizeof d.labelId);
     strlcpy(d.product, product, sizeof d.product);
     strlcpy(d.name, name, sizeof d.name);
+    strlcpy(d.unit, unit, sizeof d.unit);
+    strlcpy(d.details, details, sizeof d.details);
+    strlcpy(d.barcodeText, barcodeText, sizeof d.barcodeText);
+    d.barcodeModules = (uint8_t)modules;
+    memcpy(d.barcodeBars, bars, sizeof bars);
+    d.regularCents = regular;
     Serial.printf("# %s is %s for %s\n", d.hex, labelId, *product ? product : "no product");
     if (changed) ring(d);
 }
@@ -402,7 +442,7 @@ static void onBridgeLine(const char *line) {
 }
 
 static void pollSerial() {
-    static char line[512];
+    static char line[1024];
     static size_t n = 0;
     while (Serial.available()) {
         char ch = (char)Serial.read();
@@ -466,17 +506,22 @@ static void onCheckin(const LinkCheckin &c, float rssi, float snr) {
         r.flags |= LINK_ASSIGNED;
         linkPut(r.label_id, LINK_ID_LEN, d.labelId);
         linkPut(r.product_id, LINK_ID_LEN, d.product);
-        memset(r.name, 0, LINK_NAME_LEN);
+        // Fixed fields, NUL-padded; one filled to the brim has no NUL.
         memcpy(r.name, d.name, strlen(d.name));
+        memcpy(r.unit, d.unit, strlen(d.unit));
+        memcpy(r.details, d.details, strlen(d.details));
+        memcpy(r.barcode_text, d.barcodeText, strlen(d.barcodeText));
+        r.barcode_modules = d.barcodeModules;
+        memcpy(r.barcode_bars, d.barcodeBars, LINK_BARCODE_BYTES);
         product = d.product;
     }
     ProductPrice *p = findPrice(product);
+    uint32_t current = 0;
     if (p) {
         r.flags |= LINK_HAS_PRICE;
         r.cents = p->cents;
-        // Exactly 16 bytes, NUL-padded; a 16-character reason has no NUL.
-        memset(r.reason, 0, LINK_REASON_LEN);
-        memcpy(r.reason, p->reason, strlen(p->reason));
+        r.regular_cents = d.assigned ? regularFor(d, *p) : 0;
+        current = versionFor(d, *p);
     }
 
     // Reply first, report after: the label is listening for only 600 ms.
@@ -495,7 +540,7 @@ static void onCheckin(const LinkCheckin &c, float rssi, float snr) {
     d.listening = c.flags & LINK_LISTENING;
     d.ringsLeft = 0;    // it has checked in: the reply carried everything
     d.state = !d.assigned && !*reportedLabel ? '?'
-            : !p ? '-' : (c.shows == p->version ? 'k' : 'n');
+            : !p ? '-' : (c.shows == current ? 'k' : 'n');
 
     JsonDocument doc;
     doc["t"] = "checkin";
@@ -505,7 +550,7 @@ static void onCheckin(const LinkCheckin &c, float rssi, float snr) {
     doc["product_id"] = product;
     doc["button"] = (c.flags & LINK_BUTTON) != 0;
     doc["shows"] = c.shows;
-    doc["current"] = p ? p->version : 0;
+    doc["current"] = current;
     if (p) doc["cents"] = p->cents;
     doc["battery_mv"] = c.battery_mv;
     doc["firmware"] = c.firmware;
@@ -522,7 +567,7 @@ static void onCheckin(const LinkCheckin &c, float rssi, float snr) {
 static void pollRadio() {
     if (!radioIrq) return;
     radioIrq = false;
-    uint8_t buf[128];
+    uint8_t buf[256];
     size_t len = radio.getPacketLength();
     if (len > sizeof buf) len = sizeof buf;
     int st = radio.readData(buf, len);

@@ -218,6 +218,11 @@ async def get_product(
     )
     if product is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No such product.")
+    # What the e-ink label shows besides name and price (migration 018); not in
+    # the shelfiq_products view.
+    product = {**product, **(await db.fetchrow(
+        "SELECT unit, regular_price, origin FROM products WHERE product_id = $1", product_id
+    ) or {})}
 
     fields = await db.fetchrow(
         "SELECT pack, values FROM product_fields WHERE product_id = $1", product_id
@@ -239,7 +244,7 @@ async def get_product(
     if product["label_id"]:
         label = await db.fetchrow(
             """SELECT label_id, kind, status, slot_code, last_seen_at, rssi_dbm,
-                      battery_pct, firmware
+                      battery_pct, firmware, show_extras
                  FROM shelf_labels WHERE label_id = $1""",
             product["label_id"],
         )
@@ -277,6 +282,11 @@ class ProductBody(BaseModel):
     auto_approve_pct: Decimal | None = Field(default=None, ge=0, le=100)
     agent_excluded: bool = False
     image_url: str | None = Field(default=None, max_length=500)
+    # On the e-ink label: how it is sold ("each", "per lb"), the everyday price
+    # (a lower approved price shows as a sale), and where it comes from.
+    unit: str = Field(default="each", min_length=1, max_length=8)
+    regular_price: Decimal | None = Field(default=None, gt=0, decimal_places=2)
+    origin: str | None = Field(default=None, max_length=40)
     # Where it lives in the store, at any level. Optional: products are usually
     # entered first and placed afterwards. On update it changes only when the
     # field is sent, so an edit form that does not show it cannot clear it.
@@ -465,14 +475,16 @@ async def create_product(
                            (product_id, name, display_name, sku, upc, brand, supplier,
                             category, unit_cost, stock_on_hand, min_price, max_price,
                             auto_approve_pct, agent_excluded, image_url,
-                            policy_set_by, policy_set_at, location_id)
+                            policy_set_by, policy_set_at, location_id,
+                            unit, regular_price, origin)
                        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,
-                               now(), $17)""",
+                               now(), $17, $18, $19, $20)""",
                     product_id, body.name, body.display_name, sku, body.upc,
                     body.brand, body.supplier, body.category, body.unit_cost,
                     body.stock_on_hand, body.min_price, body.max_price,
                     body.auto_approve_pct, body.agent_excluded, body.image_url,
                     user.username, body.location_id,
+                    body.unit, body.regular_price, body.origin or None,
                 )
             except Exception as exc:  # noqa: BLE001 - re-raised unless it is a clash
                 constraint = db.unique_constraint(exc)
@@ -528,7 +540,8 @@ async def update_product(
             status.HTTP_400_BAD_REQUEST, "Minimum price cannot exceed the maximum."
         )
     before = await db.fetchrow(
-        """SELECT min_price, max_price, auto_approve_pct, stock_on_hand
+        """SELECT min_price, max_price, auto_approve_pct, stock_on_hand,
+                  unit, regular_price, origin
              FROM products WHERE product_id = $1""",
         product_id,
     )
@@ -557,13 +570,20 @@ async def update_product(
                   policy_set_by = CASE WHEN $16 THEN $17 ELSE policy_set_by END,
                   policy_set_at = CASE WHEN $16 THEN now() ELSE policy_set_at END,
                   location_id = CASE WHEN $18 THEN $19 ELSE location_id END,
+                  unit = $20, regular_price = $21, origin = $22,
                   updated_at = now()
             WHERE product_id = $1""",
         product_id, body.name, body.display_name, body.sku, body.upc, body.brand,
         body.supplier, body.category, body.unit_cost, body.stock_on_hand,
         body.min_price, body.max_price, body.auto_approve_pct, body.agent_excluded,
         body.image_url, policy_changed, user.username, move, body.location_id,
+        # Kept when not sent, so an edit form that does not show them cannot clear them.
+        body.unit if "unit" in body.model_fields_set else before["unit"],
+        body.regular_price if "regular_price" in body.model_fields_set else before["regular_price"],
+        (body.origin or None) if "origin" in body.model_fields_set else before["origin"],
     )
+    # Name, unit, regular price and barcode are on the label: send them again.
+    await gate.republish_product_labels(product_id)
 
     # Only publish a guardrail when the policy actually moved. Republishing a
     # retained message on every name edit would make the agent's view of policy

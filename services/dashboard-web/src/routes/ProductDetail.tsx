@@ -24,6 +24,7 @@ import {
   SignalBars, SkeletonRows, StatusTag, StockCell,
 } from '../components/ui';
 import { LocationPicker } from '../components/LocationPicker';
+import { einkContent } from '../lib/einkLabel';
 import s from './ProductDetail.module.css';
 
 interface Draft {
@@ -40,6 +41,9 @@ interface Draft {
   max_price: string;
   auto_approve_pct: string;
   agent_excluded: boolean;
+  unit: string;
+  regular_price: string;
+  origin: string;
 }
 
 export function ProductDetail() {
@@ -84,6 +88,9 @@ export function ProductDetail() {
       auto_approve_pct:
         product.auto_approve_pct === null ? '' : String(product.auto_approve_pct),
       agent_excluded: product.agent_excluded,
+      unit: product.unit ?? 'each',
+      regular_price: product.regular_price ?? '',
+      origin: product.origin ?? '',
     });
     setPriceDraft(product.current_price ?? '');
   }, [product?.product_id, product?.priced_at, product?.name]);
@@ -134,7 +141,10 @@ export function ProductDetail() {
     draft.max_price !== (product.max_price ?? '') ||
     draft.auto_approve_pct !==
       (product.auto_approve_pct === null ? '' : String(product.auto_approve_pct)) ||
-    draft.agent_excluded !== product.agent_excluded;
+    draft.agent_excluded !== product.agent_excluded ||
+    draft.unit !== (product.unit ?? 'each') ||
+    draft.regular_price !== (product.regular_price ?? '') ||
+    draft.origin !== (product.origin ?? '');
 
   const policyChanged =
     draft.min_price !== (product.min_price ?? '') ||
@@ -160,6 +170,9 @@ export function ProductDetail() {
         auto_approve_pct: draft.auto_approve_pct === '' ? null : Number(draft.auto_approve_pct),
         agent_excluded: draft.agent_excluded,
         image_url: product.image_url,
+        unit: draft.unit.trim() || 'each',
+        regular_price: draft.regular_price || null,
+        origin: draft.origin.trim() || null,
       });
       toast(
         policyChanged
@@ -197,7 +210,7 @@ export function ProductDetail() {
       {/* ── Main column ───────────────────────────────────────────────── */}
       <div className={s.mainCol}>
         <section className={`card ${s.form}`}>
-          <Field label="Full product name" hint="Used in this dashboard and in reports. Never shown on the shelf.">
+          <Field label="Full product name" hint="Used in this dashboard and in reports, and on an e-ink label (up to 32 characters).">
             <input
               className={`field ${s.input}`}
               value={draft.name}
@@ -229,10 +242,11 @@ export function ProductDetail() {
                 kind={label?.kind ?? 'lcd'}
                 line1={previewLine1}
                 line2={previewLine2}
-                fullName={draft.name}
-                price={priceDraft || product.current_price}
-                brand={draft.brand}
-                slot={product.slot_code}
+                eink={einkContent(
+                  { ...product, ...draft, stock_on_hand: product.stock_on_hand },
+                  priceDraft || product.current_price,
+                  label?.show_extras,
+                )}
                 publishedAt={product.priced_at}
                 caption={label ? 'Shelf render — as published' : 'No label paired yet'}
               />
@@ -317,6 +331,37 @@ export function ProductDetail() {
               onChange={(e) => set('supplier', e.target.value)}
             />
           </Field>
+
+          {/* What an e-ink label shows besides the name and price. */}
+          <div className={s.grid3}>
+            <Field label="Sold by (unit)" hint="On the label beside the price: each, per lb, 6-pack.">
+              <input
+                className={`field ${s.input}`}
+                value={draft.unit}
+                maxLength={8}
+                disabled={!canEdit}
+                onChange={(e) => set('unit', e.target.value)}
+              />
+            </Field>
+            <Field label="Regular price" hint="When the approved price is lower, the label shows a sale.">
+              <input
+                className={`field ${s.monoInput}`}
+                inputMode="decimal"
+                value={draft.regular_price}
+                disabled={!canEdit}
+                onChange={(e) => set('regular_price', e.target.value)}
+              />
+            </Field>
+            <Field label="Origin" hint="Optional extra on the label.">
+              <input
+                className={`field ${s.input}`}
+                value={draft.origin}
+                maxLength={40}
+                disabled={!canEdit}
+                onChange={(e) => set('origin', e.target.value)}
+              />
+            </Field>
+          </div>
 
           {/* ── Policy ──────────────────────────────────────────────────
               This block is the mechanism by which a manager delegates
