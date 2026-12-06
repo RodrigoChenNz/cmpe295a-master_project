@@ -98,3 +98,10 @@ across deploys and across stop/start.
 | Cookies | `SameSite=Lax`, not secure | `SameSite=Lax`, `Secure` |
 | Competitors | `http://localhost:8100` | `https://<host>/competitors` |
 | Public ports | 8000, 5173, 8100 on loopback or LAN | 80 and 443 only |
+
+## Outside agents
+
+The hosted store publishes an MCP connector at `/mcp` and no-login pages at
+`/shop`, `/shop/catalog.json`, `/llms.txt` and the competitors' `/catalog`
+pages; Caddy routes them to the API (`infra/deploy/routes.caddy`). See
+[CONNECT_YOUR_AGENT.md](CONNECT_YOUR_AGENT.md).

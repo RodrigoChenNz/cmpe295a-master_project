@@ -57,25 +57,24 @@ simulator, the competitors and the nightly agent all read it.
    competitors +$4.30, rounding). Approve it. Amend the milk to a round price.
    Reject something with a reason: the agent damps that product next time.
    Approve the sourdough reorder; it becomes a purchase order.
-3. **An outside agent shops.** On the visitor's laptop, with Python:
+3. **A visitor's own agent shops.** Anyone with Grok, ChatGPT, Claude or
+   Perplexity adds the store's connector (no login, no key) and talks to it:
 
-   ```bash
-   pip install -r agents/shopper/requirements.txt
-   set ANTHROPIC_API_KEY=...       # export on macOS
-   set SHELFIQ_STORE_URL=http://192.168.x.y:8000
-   set COMPETITORS_URL=http://192.168.x.y:8100
-   python -m agents.shopper
+   ```
+   https://shelfiq-sjsu.northcentralus.cloudapp.azure.com/mcp
    ```
 
-   or with Docker only (from a clone of the repo):
+   "Compare organic whole milk across the three stores, then buy 40 cartons and
+   offer $2.99 each." The bid lands in Commerce → Decisions with the bell; answer
+   it on the big screen and watch the agent complete the order. Agents that only
+   browse (Meta AI, Gemini) read `/shop` and the competitors' `/catalog` pages.
+   Details, menus and wording: [CONNECT_YOUR_AGENT.md](CONNECT_YOUR_AGENT.md).
 
-   ```bash
-   docker build -f agents/shopper/Dockerfile -t shelfiq-shopper .
-   docker run -it --rm -e ANTHROPIC_API_KEY=... -e SHELFIQ_STORE_URL=http://192.168.x.y:8000      -e COMPETITORS_URL=http://192.168.x.y:8100 shelfiq-shopper
-   ```
-
-   On the booth laptop itself, `python tools/dev.py shopper` runs the same
-   container on the stack's network. A visitor may ask for "20 gallons of
+   Without a visitor's agent, `python tools/mcp_shopper.py <address>/mcp` is a
+   Claude agent that knows nothing but the connector, and `agents/shopper` is the
+   original shopper over plain HTTP (`python tools/dev.py shopper` on the booth
+   laptop; on a visitor's laptop set `SHELFIQ_STORE_URL` and `COMPETITORS_URL`
+   and run `python -m agents.shopper`). A visitor may ask for "20 gallons of
    milk": the agent converts units, so expect 76 one-litre cartons.
 
    Ask: *compare the earbuds with other stores* → it lists ShelfIQ, MegaMart and
