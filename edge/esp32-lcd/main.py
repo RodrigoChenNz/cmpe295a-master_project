@@ -320,9 +320,30 @@ for s in SLOTS.values():
         s["lcd"].write_line(0, "Connecting...")
         s["lcd"].write_line(1, "")
 
+# ---- profiles ----
+# config.py lists the networks the board may join and exactly one broker to
+# follow (python tools/dev.py label --hosted | --local writes it from .env).
+# The board never switches between stores on its own: the laptop stack and the
+# hosted store are different databases in different states.
+# An old config.py with WIFI_SSID / MQTT_BROKER still works.
+def profiles():
+    wifi = list(getattr(config, "WIFI", []))
+    if getattr(config, "WIFI_SSID", None):
+        wifi.append((config.WIFI_SSID, getattr(config, "WIFI_PASSWORD", "")))
+    broker = getattr(config, "BROKER", None)
+    if broker is None and getattr(config, "MQTT_BROKER", None):
+        broker = {"name": config.MQTT_BROKER, "host": config.MQTT_BROKER,
+                  "port": getattr(config, "MQTT_PORT", 1883),
+                  "user": getattr(config, "MQTT_USER", None),
+                  "password": getattr(config, "MQTT_PASSWORD", None)}
+    return wifi, broker
+
+WIFI_PROFILES, BROKER = profiles()
+TOPIC = getattr(config, "TOPIC", "retail/price/+")
+
 # ---- Wi-Fi ----
 def wifi_connect():
-    """True once the board is on the Wi-Fi (and its clock is set)."""
+    """True once the board is on a Wi-Fi (and its clock is set)."""
     wlan = network.WLAN(network.STA_IF)
     wlan.active(True)
     try:
@@ -333,27 +354,41 @@ def wifi_connect():
         wlan.config(pm=network.WLAN.PM_NONE)
     except (AttributeError, ValueError, OSError):
         pass
-    if not wlan.isconnected():
-        try:
-            if wlan.status() != network.STAT_CONNECTING:
-                wlan.connect(config.WIFI_SSID, config.WIFI_PASSWORD)
-        except OSError as e:
-            # "Wifi Internal State Error": the driver is still on its last attempt
-            # (the network is gone or out of reach). Wait for it rather than nag.
-            print("wifi busy:", e)
-        t = 20
-        while not wlan.isconnected() and t > 0:
-            time.sleep(1)
-            t -= 1
-        if not wlan.isconnected():
-            print("Wi-Fi", config.WIFI_SSID, "not reachable yet")
-            try:
-                wlan.disconnect()   # reset a stuck attempt so the next one starts clean
-            except OSError:
-                pass
     if wlan.isconnected():
         sync_time()
-    return wlan.isconnected()
+        return True
+    if not WIFI_PROFILES:
+        print("config.py lists no Wi-Fi")
+        time.sleep(10)
+        return False
+    # Prefer a network that is actually in the air right now.
+    try:
+        visible = set(ap[0].decode() for ap in wlan.scan())
+    except OSError:
+        visible = set()
+    ordered = [w for w in WIFI_PROFILES if w[0] in visible] + [w for w in WIFI_PROFILES if w[0] not in visible]
+    ssid, password = ordered[0]
+    try:
+        if wlan.status() != network.STAT_CONNECTING:
+            print("joining Wi-Fi", ssid)
+            wlan.connect(ssid, password)
+    except OSError as e:
+        # "Wifi Internal State Error": the driver is still on its last attempt
+        # (the network is gone or out of reach). Wait for it rather than nag.
+        print("wifi busy:", e)
+    t = 20
+    while not wlan.isconnected() and t > 0:
+        time.sleep(1)
+        t -= 1
+    if not wlan.isconnected():
+        print("Wi-Fi", ssid, "not reachable yet")
+        try:
+            wlan.disconnect()   # reset a stuck attempt so the next one starts clean
+        except OSError:
+            pass
+        return False
+    sync_time()
+    return True
 
 # ---- MQTT ----
 def on_message(topic, payload):
@@ -390,12 +425,11 @@ def on_message(topic, payload):
 def mqtt_connect():
     cid = "hb-" + ubinascii.hexlify(machine.unique_id()).decode()
     # A login is optional: the laptop's broker has none, the hosted one does.
-    c = MQTTClient(cid, config.MQTT_BROKER, port=config.MQTT_PORT, keepalive=30,
-                   user=getattr(config, "MQTT_USER", None),
-                   password=getattr(config, "MQTT_PASSWORD", None))
+    c = MQTTClient(cid, BROKER["host"], port=BROKER.get("port", 1883), keepalive=30,
+                   user=BROKER.get("user"), password=BROKER.get("password"))
     c.set_callback(on_message)
     c.connect()
-    c.subscribe(config.TOPIC, qos=1)
+    c.subscribe(TOPIC, qos=1)
     if DYNAMIC_MAP:
         c.subscribe(MAP_TOPIC, qos=1)
     return c
@@ -409,8 +443,12 @@ while True:
             if not wifi_connect():
                 time.sleep(5)
                 continue
+            if not BROKER:
+                print("config.py names no broker; run: python tools/dev.py label --hosted (or --local)")
+                time.sleep(10)
+                continue
             client = mqtt_connect()
-            print("MQTT connected, subscribed to", config.TOPIC)
+            print("MQTT connected, following", BROKER.get("name", BROKER["host"]), "at", BROKER["host"], "- subscribed to", TOPIC)
             last_ping = last_beat = time.ticks_ms()
             for s in SLOTS.values():
                 if s["sku"] not in last:

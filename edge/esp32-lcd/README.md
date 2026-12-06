@@ -135,6 +135,24 @@ stateful device in the console, not a silent subscriber:
 - Both need a `"label"` in each `DISPLAYS` entry (the console's label id) and the
   time from NTP, which the board fetches once Wi-Fi is up.
 
+## One command to set the board up
+
+Put the Wi-Fi and the hosted login in the repo's `.env` (`LABEL_WIFI_SSID`,
+`LABEL_WIFI_PASSWORD`, `LAN_HOST`, `HOSTED_HOST`, `HOSTED_MQTT_USER`,
+`HOSTED_MQTT_PASSWORD`; see `.env.example`), plug the board in and run one of
+
+```
+python tools/dev.py label --hosted    # the booth: the board follows the Azure store
+python tools/dev.py label --local     # development: the board follows this laptop (dev.py --lan up)
+```
+
+It writes `config.py` from `.env`, copies `lcd.py`, `main.py` and `config.py` to
+the board over USB, resets it and shows its log for a few seconds. The board
+joins the first listed network it can see and follows that one store. It never
+switches stores on its own: the laptop stack and the hosted store are different
+databases in different states, so which one a display follows is a decision
+made at flashing time, not at runtime.
+
 ## Connecting to the hosted store
 
 The stack on Azure (`docs/CLOUD.md`) publishes its broker on port 1883 of

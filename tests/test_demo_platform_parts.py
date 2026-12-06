@@ -246,3 +246,25 @@ def test_baseline_lists_only_real_displays_and_their_products_exist():
     assert set(labels) == {"SHLF-0142", "SHLF-0121"}, "the two LCDs on the ESP32"
     for spec in labels.values():
         assert spec["kind"] == "lcd" and spec["product_id"] in base["products"]
+
+
+def test_label_config_follows_exactly_the_store_it_was_flashed_for():
+    spec = importlib.util.spec_from_file_location("label_config", ROOT / "tools" / "label_config.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    env = {"LABEL_WIFI_SSID": "Booth", "LABEL_WIFI_PASSWORD": "pw", "LAN_HOST": "10.0.0.5",
+           "HOSTED_HOST": "store.example", "HOSTED_MQTT_USER": "shelf", "HOSTED_MQTT_PASSWORD": "secret"}
+    for target, host in (("hosted", "store.example"), ("local", "10.0.0.5")):
+        ns = {}
+        exec(compile(mod.render(env, target=target), "config.py", "exec"), ns)
+        assert ns["WIFI"] == [("Booth", "pw")]
+        assert ns["BROKER"]["name"] == ("hosted" if target == "hosted" else "laptop") and ns["BROKER"]["host"] == host
+        assert "BROKERS" not in ns, "one store only; the board never switches"
+        assert [d["label"] for d in ns["DISPLAYS"]] == ["SHLF-0142", "SHLF-0121"]
+    assert "password" not in mod.render(env, target="local")
+    import pytest
+
+    with pytest.raises(ValueError):
+        mod.render(env, target="both")
+    with pytest.raises(ValueError):
+        mod.render({"LAN_HOST": "10.0.0.5"}, target="local")
