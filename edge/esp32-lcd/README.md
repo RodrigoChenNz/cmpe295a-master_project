@@ -129,6 +129,7 @@ stateful device in the console, not a silent subscriber:
   line 1, price and reason on line 2, the same `render_lines` the console uses)
   and **confirms** it on `retail/shelf/{label}` with the publication id. The label
   turns online in the console and the push is marked confirmed.
+- It keeps the **Wi-Fi radio awake** (no modem power saving). With power saving on, a price published while the radio dozed waited for the board's next transmission, up to 15 s; without it an approval reaches the glass in well under a second.
 - It sends a **heartbeat** per display every minute. Three missed beats and the
   console marks the label offline; the next beat brings it back.
 - Both need a `"label"` in each `DISPLAYS` entry (the console's label id) and the

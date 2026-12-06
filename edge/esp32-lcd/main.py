@@ -325,6 +325,14 @@ def wifi_connect():
     """True once the board is on the Wi-Fi (and its clock is set)."""
     wlan = network.WLAN(network.STA_IF)
     wlan.active(True)
+    try:
+        # No Wi-Fi power saving: with modem sleep on, a price published while the
+        # radio dozes waits for the next time the board transmits (up to the
+        # 15 s ping), so an approval took 10-15 s to reach the glass. The board
+        # is mains powered; it can keep the radio awake.
+        wlan.config(pm=network.WLAN.PM_NONE)
+    except (AttributeError, ValueError, OSError):
+        pass
     if not wlan.isconnected():
         try:
             if wlan.status() != network.STAT_CONNECTING:
