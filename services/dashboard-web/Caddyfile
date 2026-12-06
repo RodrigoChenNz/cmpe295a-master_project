@@ -12,7 +12,9 @@
 
 	# Everything buyers' agents and the console talk to. Not routed, so not
 	# public: /metrics (Prometheus scrapes it inside the network) and /docs.
-	@api path /api/* /ws/* /static/* /health /.well-known/* /ucp/*
+	# The API also serves the public store pages, the agents' overview files and the
+	# MCP connector; everything else is the console (a single-page app).
+	@api path /api/* /ws/* /static/* /health /.well-known/* /ucp/* /policies/* /shop /shop/* /llms.txt /robots.txt /mcp /mcp/*
 	handle @api {
 		reverse_proxy dashboard-api:8000
 	}
