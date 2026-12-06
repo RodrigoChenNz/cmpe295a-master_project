@@ -10,7 +10,7 @@ charts have something to draw. The whole file is sample data and says so.
 import hashlib
 import random
 import uuid
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
@@ -417,7 +417,6 @@ VALUES (TRUE, 'SJSU Market', 'STORE-04', 'grocery', 'America/Los_Angeles', 'USD'
     w('INSERT INTO price_history (product_id, price, currency, decision_id,'
       ' reason_tag, approval, approved_by, agent_version, ts) VALUES')
     hist_rows = []
-    decided: list[tuple] = []
     for i, p in enumerate(PROD, start=1):
         pid = f'SKU-{i:03d}'
         current = money(p[3])
