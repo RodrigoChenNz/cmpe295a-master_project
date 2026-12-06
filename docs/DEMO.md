@@ -100,7 +100,9 @@ simulator, the competitors and the nightly agent all read it.
    second) and published retained on `retail/price/{sku}`. The LCD redraws
    within a second and confirms what it drew on `retail/shelf/{label}`; the
    label turns **online** with "last seen" a moment ago, and the Products page
-   shows the same state. If the broker is down the price waits in the outbox;
+   shows the same state. Measured on the hotspot: approval to the LCD's own
+   confirmation in 0.3 to 0.4 s. Every product starts at "always ask", so no
+   price reaches a shelf without a person approving it. If the broker is down the price waits in the outbox;
    if the board is off, the retained price is waiting when it reconnects. The
    board also heartbeats every minute, so an unplugged LCD reads offline
    within three minutes.
@@ -140,6 +142,7 @@ buyer token and a fresh $500 wallet, so visitors never see each other's carts.
 | Approve answers "Already superseded" | The agent proposed a different price for that product a moment ago; the card refreshes with the new one. Approve that. Identical re-proposals no longer replace the card. |
 | Fewer price cards than products | Intended: a proposal that keeps the current price is a hold and never becomes a card. Status filter **Held** lists them. |
 | A suggestion disappeared while it was open | Suggestions never lapse. A card leaves the queue only by a decision or because the agent proposed a different price for that product; the queue shows the new one. |
+| A price took 10 s or more to reach the LCD | The board is on firmware older than `esp32-lcd/2.0` with Wi-Fi power saving on, or the phone hotspot switched itself off (disable its idle time-out). Copy `main.py` to the board again. |
 | The LCD label shows offline although the board is on | The board must reach this laptop's broker: start with `up --lan`, put this laptop's address in `config.py` as `MQTT_BROKER` (no login on the laptop broker), 2.4 GHz Wi-Fi, same network as the laptop. The serial console prints `MQTT connected`. Offline clears at the next heartbeat (within a minute). |
 | A product shows "No label" | Correct unless a real display is paired with it. Pair one on the Labels page; emulated labels only with `EMULATE_LABELS` in `.env`. |
 

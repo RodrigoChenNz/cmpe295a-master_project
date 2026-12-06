@@ -79,7 +79,9 @@ def up(args):
             if windows_listens_on(8000):
                 print("Windows is listening on 0.0.0.0:8000 for Docker; other devices on the Wi-Fi can reach the store.")
                 if windows_listens_on(1883):
-                    print(f"The broker listens on 1883 too: a Wi-Fi shelf label can use MQTT_BROKER = \"{os.environ.get('LAN_HOST', '<LAN_HOST>')}\".")
+                    host = next((line.split("=", 1)[1].strip() for line in open(".env", encoding="utf-8")
+                                 if line.startswith("LAN_HOST=")), os.environ.get("LAN_HOST", "<LAN_HOST>"))
+                    print(f"The broker listens on 1883 too: a Wi-Fi shelf label can use MQTT_BROKER = \"{host}\" (no login).")
             else:
                 print("WARNING: nothing on Windows listens on 0.0.0.0:8000, so other devices cannot reach the store.")
                 print("Check `python tools/dev.py ps`, that Docker Desktop is running, and allow com.docker.backend in the firewall.")

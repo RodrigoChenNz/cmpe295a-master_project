@@ -237,13 +237,16 @@ async def _reset(user):
             image = picture(pid)
             await conn.execute(
                 """UPDATE products SET stock_on_hand=$2,online=true,description=$3,online_price=NULL,
-                   images=$5,image_url=$6,supplier_id=$4 WHERE product_id=$1""",
+                   images=$5,image_url=$6,supplier_id=$4,auto_approve_pct=$7 WHERE product_id=$1""",
                 pid,
                 spec["stock"],
                 spec["description"],
                 supplier_id,
                 [image] if image else [],
                 image,
+                # "Always ask" unless the baseline delegates: at the booth, no price
+                # reaches a shelf without a person approving it.
+                spec.get("auto_approve_pct", store.get("auto_approve_pct")),
             )
             await conn.execute(
                 """INSERT INTO supplier_items(supplier_id,product_id,title,unit_cost) VALUES($1,$2,$3,$4)

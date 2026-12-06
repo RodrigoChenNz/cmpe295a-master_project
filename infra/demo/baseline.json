@@ -1,6 +1,7 @@
 {
-  "_comment": "The booth starting point. POST /api/demo/reset puts the store back to exactly this: every product online at these prices and stock levels, all orders, offers, decisions, runs and wallets cleared. Stock levels tell a story against the simulator's demand per category: the sourdough, eggs and salmon are nearly out (reorder suggestions), the TV and the linen summer dress are overstocked (markdown pressure). Labels: only displays that physically exist are listed; the reset pairs them and removes placeholder labels that no device has ever claimed (adopted e-ink tags, which carry a device id, stay).",
+  "_comment": "The booth starting point. POST /api/demo/reset puts the store back to exactly this: every product online at these prices and stock levels, all orders, offers, decisions, runs and wallets cleared. Stock levels tell a story against the simulator's demand per category: the sourdough, eggs and salmon are nearly out (reorder suggestions), the TV and the linen summer dress are overstocked (markdown pressure). Every product starts at \"always ask\" (auto_approve_pct null): nothing moves on a shelf without a person approving it; a manager can delegate small moves per product later. Labels: only displays that physically exist are listed; the reset pairs them and removes placeholder labels that no device has ever claimed (adopted e-ink tags, which carry a device id, stay).",
   "store": {
+    "auto_approve_pct": null,
     "commerce_enabled": true,
     "nightly_enabled": false,
     "price_delivery_mode": "immediate",
