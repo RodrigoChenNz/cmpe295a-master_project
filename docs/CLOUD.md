@@ -102,6 +102,7 @@ across deploys and across stop/start.
 ## Outside agents
 
 The hosted store publishes an MCP connector at `/mcp` and no-login pages at
-`/shop`, `/shop/catalog.json`, `/llms.txt` and the competitors' `/catalog`
-pages; Caddy routes them to the API (`infra/deploy/routes.caddy`). See
+`/catalog`, `/catalog.json`, `/llms.txt` and the competitors' `/catalog`
+pages next to the console's own storefront at `/shop`; Caddy routes them to
+the API (`services/dashboard-web/Caddyfile`). See
 [CONNECT_YOUR_AGENT.md](CONNECT_YOUR_AGENT.md).

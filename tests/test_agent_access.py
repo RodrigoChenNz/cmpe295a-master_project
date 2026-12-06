@@ -50,16 +50,17 @@ async def test_public_pages_quote_the_storefront_prices(commerce):
     api = {p["id"]: p["variants"][0]["price"]["amount"] for p in search["products"]}
     assert api == {"SKU-001": 1040}
 
-    as_json = (await client.get("/shop/catalog.json")).json()
+    as_json = (await client.get("/catalog.json")).json()
     assert {p["id"]: p["variants"][0]["price"]["amount"] for p in as_json["products"]} == api
     assert as_json["agents"]["mcp"] == "http://test/mcp"
 
-    html = await client.get("/shop")
+    html = await client.get("/catalog")
     assert html.status_code == 200 and "text/html" in html.headers["content-type"]
     assert "Test milk" in html.text and "$10.40" in html.text and "/mcp" in html.text
-    product = await client.get("/shop/p/SKU-001")
+    product = await client.get("/catalog/SKU-001")
     assert product.status_code == 200 and "$10.40" in product.text and "Initial price" in product.text
-    assert (await client.get("/shop/p/SKU-404")).status_code == 404
+    assert (await client.get("/catalog/SKU-404")).status_code == 404
+    assert as_json["storefront"] == "http://test/shop", "the interactive storefront for people stays where it was"
     assert "/mcp" in (await client.get("/llms.txt")).text
     assert (await client.get("/robots.txt")).status_code == 200
 

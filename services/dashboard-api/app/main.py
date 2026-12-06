@@ -45,7 +45,7 @@ from .commerce import (
     impact,
     offers,
     operations,
-    shop,
+    public_pages,
     supplier,
     wallet,
     webhooks,
@@ -191,7 +191,7 @@ app = FastAPI(
 
 app.add_middleware(UCPMiddleware)
 # Outside shopping agents: the MCP connector at /mcp (commerce/agent_access) and the
-# public store pages (commerce/shop). Both go through the storefront binding, nothing else.
+# public store pages (commerce/public_pages). Both go through the storefront binding, nothing else.
 agent_access.bind(app)
 app.middleware("http")(metrics.middleware)
 app.add_route("/metrics", metrics.scrape, methods=["GET"])
@@ -224,7 +224,7 @@ for r in (
     checkout.router,
     wallet.router,
     commerce_demo.router,
-    shop.router,
+    public_pages.router,
     impact.router,
     commerce_decisions.router,
     offers.router,

@@ -49,7 +49,7 @@ shops with nothing but this connector, for rehearsal and as a fallback at the bo
 
 Give them the addresses; the pages are plain HTML with the same prices, no login:
 
-- ShelfIQ catalogue: `/shop` (JSON twin: `/shop/catalog.json`; one product: `/shop/p/SKU-001`)
+- ShelfIQ catalogue, plain HTML: `/catalog` (JSON twin: `/catalog.json`; one product: `/catalog/SKU-001`). The interactive storefront for people, `/shop`, is a JavaScript app; an agent with a real browser can use it too.
 - MegaMart: `/competitors/megamart/catalog`; QuickShop: `/competitors/quickshop/catalog`
 - Overview for agents: `/llms.txt`
 

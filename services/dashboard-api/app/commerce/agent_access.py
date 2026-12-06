@@ -249,7 +249,8 @@ async def store_info(ctx: Context) -> dict[str, Any]:
     return {
         "notice": BRIEF,
         "stores": [
-            {"id": "shelfiq", "name": OUR_STORE, "url": store.base + "/shop", "catalog_json": store.base + "/shop/catalog.json",
+            {"id": "shelfiq", "name": OUR_STORE, "url": store.base + "/shop",
+             "catalog_html": store.base + "/catalog", "catalog_json": store.base + "/catalog.json",
              "mock": True, "sells": True, "payments": "demo wallet, simulated"},
             *await store.competitors(),
         ],

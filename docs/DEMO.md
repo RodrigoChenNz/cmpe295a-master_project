@@ -67,7 +67,7 @@ simulator, the competitors and the nightly agent all read it.
    "Compare organic whole milk across the three stores, then buy 40 cartons and
    offer $2.99 each." The bid lands in Commerce → Decisions with the bell; answer
    it on the big screen and watch the agent complete the order. Agents that only
-   browse (Meta AI, Gemini) read `/shop` and the competitors' `/catalog` pages.
+   browse (Meta AI, Gemini) read `/catalog` and the competitors' `/catalog` pages.
    Details, menus and wording: [CONNECT_YOUR_AGENT.md](CONNECT_YOUR_AGENT.md).
 
    Without a visitor's agent, `python tools/mcp_shopper.py <address>/mcp` is a

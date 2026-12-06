@@ -1,8 +1,10 @@
-"""Public, no-login pages of the store: for people with a browser and for agents that
-browse the web for them (Muse, Grok, ChatGPT, Claude). Server-rendered HTML with the
-same catalogue and prices the storefront API quotes, a JSON twin, the product pages
-the catalogue links to, and llms.txt / robots.txt pointing agents at the three stores
-and the connector. Nothing here is behind the console's sign-in.
+"""Public, no-login pages for agents that fetch the web for someone (Muse, Grok,
+ChatGPT, Claude, Gemini) and for anyone without JavaScript. The console's own
+storefront for people is the single-page app at /shop (routes/Storefront.tsx); it
+needs a browser. These are server-rendered: the catalogue at /catalog with the
+same products and prices the storefront API quotes, a JSON twin, one page per
+product, and llms.txt / robots.txt pointing agents at the three stores and the
+connector. Nothing here is behind the console's sign-in.
 """
 
 import html
@@ -56,8 +58,9 @@ def page(title: str, body: str, base: str) -> HTMLResponse:
         "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
         "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
         f"<title>{esc(title)}</title><style>{STYLE}</style></head><body><main>"
-        f"<p class=\"muted\"><a href=\"{base}/shop\">{STORE}</a> · "
-        f"<a href=\"{base}/shop/catalog.json\">catalogue as JSON</a> · "
+        f"<p class=\"muted\"><a href=\"{base}/catalog\">{STORE}</a> · "
+        f"<a href=\"{base}/catalog.json\">catalogue as JSON</a> · "
+        f"<a href=\"{base}/shop\">interactive storefront</a> · "
         f"<a href=\"{base}/llms.txt\">for AI agents</a></p>"
         f"{body}</main></body></html>"
     )
@@ -96,8 +99,8 @@ def money(cents: int) -> str:
     return f"${cents / 100:,.2f}"
 
 
-@router.get("/shop", response_class=HTMLResponse)
-async def shop(request: Request):
+@router.get("/catalog", response_class=HTMLResponse)
+async def catalog_page(request: Request):
     base = base_of(request)
     try:
         rows = await listed_rows()
@@ -113,7 +116,8 @@ async def shop(request: Request):
         cat = p["categories"][0]["value"] if p["categories"] else ""
         lines.append(
             f"<tr><td>{f'<img class=thumb src={esc(picture)} alt=>' if picture else ''}</td>"
-            f"<td><a href=\"{esc(p['url'])}\">{esc(p['title'])}</a><br><span class=\"muted\">{esc(p['id'])}</span></td>"
+            f"<td><a href=\"{base}/catalog/{esc(p['id'])}\">{esc(p['title'])}</a><br><span class=\"muted\">{esc(p['id'])} · "
+            f"<a href=\"{esc(p['url'])}\">open in the store</a></span></td>"
             f"<td>{esc(cat)}</td><td class=\"num\">{money(price_of(p))}</td><td>{avail}</td></tr>"
         )
     comp = "".join(
@@ -129,15 +133,15 @@ async def shop(request: Request):
         + "<h2>For AI agents</h2><ul class=\"plain\">"
         f"<li>Connector (MCP, streamable HTTP, no login): <code>{base}/mcp</code>. It lists the stores, compares prices, "
         "opens a checkout, takes a bulk-price bid for the owner to answer, and pays from a demo wallet.</li>"
-        f"<li>Catalogue as JSON: <code>{base}/shop/catalog.json</code>; search: <code>POST {base}/api/storefront/catalog/search</code> "
+        f"<li>Catalogue as JSON: <code>{base}/catalog.json</code>; search: <code>POST {base}/api/storefront/catalog/search</code> "
         "with <code>{\"query\": \"milk\"}</code>.</li>"
         f"<li>Overview for agents: <code>{base}/llms.txt</code>.</li></ul>"
     )
     return page(STORE, body, base)
 
 
-@router.get("/shop/catalog.json")
-async def shop_json(request: Request):
+@router.get("/catalog.json")
+async def catalog_json(request: Request):
     base = base_of(request)
     rows = await listed_rows()
     return {
@@ -146,12 +150,13 @@ async def shop_json(request: Request):
         "mock": True,
         "products": [catalog.product(r, base) for r in rows],
         "competitors": [{**c, "catalog": c["url"] + "/catalog", "mock": True, "sells": False} for c in await competitors()],
+        "storefront": base + "/shop",
         "agents": {"mcp": base + "/mcp", "llms_txt": base + "/llms.txt",
                    "search": {"method": "POST", "url": base + "/api/storefront/catalog/search", "body": {"query": "milk"}}},
     }
 
 
-@router.get("/shop/p/{pid}", response_class=HTMLResponse)
+@router.get("/catalog/{pid}", response_class=HTMLResponse)
 async def product_page(pid: str, request: Request):
     base = base_of(request)
     async with db.pool().acquire() as conn:
@@ -159,7 +164,7 @@ async def product_page(pid: str, request: Request):
         row = await conn.fetchrow(LISTED + " AND product_id=$1", pid)
     if not row:
         return HTMLResponse(page("Not found", f"<h1>No such product</h1><p>Nothing is listed as <code>{esc(pid)}</code>. "
-                                              f"<a href=\"{base}/shop\">Back to the catalogue</a>.</p>", base).body, status_code=404)
+                                              f"<a href=\"{base}/catalog\">Back to the catalogue</a>.</p>", base).body, status_code=404)
     p = catalog.product(row, base)
     v = p["variants"][0]
     try:
@@ -180,29 +185,10 @@ async def product_page(pid: str, request: Request):
         + (f"<h2>Why this price</h2><p>{esc(why.get('sentence'))}</p>" if why.get("sentence") else "")
         + (f"<ul class=\"plain\">{factors}</ul>" if factors else "")
         + f"<div class=\"notice\">{esc(NOTICE)}</div>"
-        + f"<p class=\"muted\">Agents: buy this through the connector at <code>{base}/mcp</code> "
-        f"(create_checkout with product_id {esc(p['id'])}).</p>"
+        + f"<p class=\"muted\"><a href=\"{esc(p['url'])}\">Open in the store</a> (interactive, needs JavaScript). "
+        f"Agents: buy this through the connector at <code>{base}/mcp</code> (create_checkout with product_id {esc(p['id'])}).</p>"
     )
     return page(p["title"], body, base)
-
-
-@router.get("/shop/orders/{oid}", response_class=HTMLResponse)
-async def order_page(oid: str, request: Request):
-    """The permalink a completed checkout hands out. Public view: no amounts, no buyer."""
-    base = base_of(request)
-    try:
-        row = await db.fetchrow("SELECT status,payload FROM orders WHERE order_id=$1::uuid", oid)
-    except Exception:  # noqa: BLE001 - not a uuid
-        row = None
-    if not row:
-        return HTMLResponse(page("Order", f"<h1>No such order</h1><p><a href=\"{base}/shop\">Back to the catalogue</a>.</p>", base).body, status_code=404)
-    items = sum(x["quantity"] for x in row["payload"].get("line_items", []))
-    body = (
-        f"<h1>Order received</h1><p>Status: <strong>{esc(row['status'])}</strong>. {items} item(s). "
-        "Amounts and details are available to the buyer through the store API or the connector (order_status).</p>"
-        f"<div class=\"notice\">{esc(NOTICE)}</div>"
-    )
-    return page("Order", body, base)
 
 
 @router.get("/llms.txt", response_class=PlainTextResponse)
@@ -213,9 +199,10 @@ async def llms_txt(request: Request):
     return (
         f"# {STORE}\n\n> {NOTICE}\n\n"
         "## Browse\n"
-        f"- Catalogue (HTML): {base}/shop\n"
-        f"- Catalogue (JSON): {base}/shop/catalog.json\n"
-        f"- One product: {base}/shop/p/SKU-001\n"
+        f"- Catalogue (HTML, no JavaScript needed): {base}/catalog\n"
+        f"- Catalogue (JSON): {base}/catalog.json\n"
+        f"- One product: {base}/catalog/SKU-001\n"
+        f"- Interactive storefront for people (JavaScript): {base}/shop\n"
         f"- Why a price is what it is: {base}/api/public/products/SKU-001/why\n"
         f"- Search: POST {base}/api/storefront/catalog/search with {{\"query\": \"milk\"}}\n"
         f"{comp}\n"
@@ -229,4 +216,4 @@ async def llms_txt(request: Request):
 
 @router.get("/robots.txt", response_class=PlainTextResponse)
 async def robots():
-    return "User-agent: *\nAllow: /shop\nAllow: /llms.txt\nDisallow: /api/\nDisallow: /ucp/\nDisallow: /mcp\n"
+    return "User-agent: *\nAllow: /catalog\nAllow: /shop\nAllow: /llms.txt\nDisallow: /api/\nDisallow: /ucp/\nDisallow: /mcp\n"
