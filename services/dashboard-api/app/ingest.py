@@ -392,7 +392,7 @@ async def mark_stale_labels():
     rows = await db.fetch(
         """UPDATE shelf_labels SET status='offline' WHERE product_id IS NOT NULL
         AND status<>'offline' AND (last_seen_at IS NULL OR last_seen_at<now()-make_interval(
-            secs=>CASE WHEN kind='lcd' THEN $2 ELSE $1 END)) RETURNING label_id""",
+            secs=>(CASE WHEN kind='lcd' THEN $2::float8 ELSE $1::float8 END))) RETURNING label_id""",
         # E-ink labels check in every 30 minutes; 75 forgives one missed check-in.
         float(window or 4500),
         float(LCD_STALE_SECS),

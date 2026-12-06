@@ -486,3 +486,23 @@ async def test_pipeline_readiness_distinguishes_current_and_old_activity(databas
     await database.execute("UPDATE proposals SET ts=now()-interval '10 minutes'")
     old = await status(None)
     assert not next(s for s in old["pipeline"] if s["stage"] == "pricing")["recent"]
+
+
+async def test_a_silent_lcd_label_goes_offline_after_three_missed_heartbeats(database):
+    """The sweep ran with untyped parameters inside a CASE and failed on every tick,
+    so a label that stopped reporting stayed "online" for hours."""
+    await database.execute("DELETE FROM shelf_labels WHERE product_id='SKU-001'")
+    await database.execute(
+        """INSERT INTO shelf_labels(label_id,kind,product_id,status,last_seen_at)
+           VALUES('SHLF-0142','lcd','SKU-001','online',now()-interval '4 minutes')"""
+    )
+    assert await ingest.mark_stale_labels() == 1
+    assert await database.fetchval(
+        "SELECT status FROM shelf_labels WHERE label_id='SHLF-0142'"
+    ) == "offline", "an LCD heartbeats every minute: three missed and it is offline"
+    # The same silence is nothing for an e-ink tag, which sleeps between check-ins.
+    await database.execute(
+        "UPDATE shelf_labels SET kind='eink',status='online',last_seen_at=now()-interval '4 minutes' WHERE label_id='SHLF-0142'"
+    )
+    assert await ingest.mark_stale_labels() == 0
+    assert await database.fetchval("SELECT status FROM shelf_labels WHERE label_id='SHLF-0142'") == "online"
