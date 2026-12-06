@@ -37,6 +37,7 @@ from .ucp.middleware import UCPMiddleware
 from .commerce import (
     admin as commerce_admin,
     agent as commerce_agent,
+    agent_access,
     catalog,
     checkout,
     decisions as commerce_decisions,
@@ -44,6 +45,7 @@ from .commerce import (
     impact,
     offers,
     operations,
+    shop,
     supplier,
     wallet,
     webhooks,
@@ -164,7 +166,8 @@ async def lifespan(app: FastAPI):
     log.info("dashboard-api ready")
 
     try:
-        yield
+        async with agent_access.lifespan():  # the /mcp connector's transport
+            yield
     finally:
         stop.set()
         for t in tasks:
@@ -187,6 +190,9 @@ app = FastAPI(
 )
 
 app.add_middleware(UCPMiddleware)
+# Outside shopping agents: the MCP connector at /mcp (commerce/agent_access) and the
+# public store pages (commerce/shop). Both go through the storefront binding, nothing else.
+agent_access.bind(app)
 app.middleware("http")(metrics.middleware)
 app.add_route("/metrics", metrics.scrape, methods=["GET"])
 # The demo catalogue's pictures, committed under infra/demo/images. Product rows
@@ -218,6 +224,7 @@ for r in (
     checkout.router,
     wallet.router,
     commerce_demo.router,
+    shop.router,
     impact.router,
     commerce_decisions.router,
     offers.router,
