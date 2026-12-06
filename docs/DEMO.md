@@ -56,7 +56,11 @@ simulator, the competitors and the nightly agent all read it.
    adds up exactly (season +$44.90, stock position −$35.92, demand +$19.79,
    competitors +$4.30, rounding). Approve it. Amend the milk to a round price.
    Reject something with a reason: the agent damps that product next time.
-   Approve the sourdough reorder; it becomes a purchase order.
+   Approve the sourdough reorder; it becomes a purchase order. Decided
+   suggestions move to the activity log and the inbox empties as you work; it
+   refills only when someone runs the review (or the nightly schedule), never on
+   its own. `LIVE_PROPOSALS=1` in `.env` restores a suggestion on every simulator
+   tick for anyone who wants the old continuous behaviour.
 3. **A visitor's own agent shops.** Anyone with Grok, ChatGPT, Claude or
    Perplexity adds the store's connector (no login, no key) and talks to it:
 

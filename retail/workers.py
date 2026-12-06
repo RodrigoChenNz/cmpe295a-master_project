@@ -477,12 +477,22 @@ async def worker_liveness(pool, role):
         await asyncio.sleep(5)
 
 
+def live_proposals_enabled() -> bool:
+    """Whether the worker files a suggestion on every simulator tick. Off by default:
+    a manager asks for suggestions (Run store review now, or the nightly review) and
+    the inbox empties as they decide. LIVE_PROPOSALS=1 restores continuous proposals."""
+    return os.getenv("LIVE_PROPOSALS", "0").strip().lower() in ("1", "true", "yes", "on")
+
+
 async def pricing(client, pool):
     tasks = [
         asyncio.create_task(worker_liveness(pool, "pricing")),
-        asyncio.create_task(live_pricing(client, pool)),
         asyncio.create_task(nightly_price_jobs(client, pool)),
     ]
+    if live_proposals_enabled():
+        tasks.append(asyncio.create_task(live_pricing(client, pool)))
+    else:
+        log.info("pricing: suggestions on request only (store review, nightly); LIVE_PROPOSALS=1 for continuous proposals")
     try:
         done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_EXCEPTION)
         for task in done:

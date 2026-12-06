@@ -90,6 +90,7 @@ services:
     command: ["pricing"]
     environment:
       <<: *worker-env
+      LIVE_PROPOSALS: ${LIVE_PROPOSALS:-0}
     depends_on:
       dashboard-api: {condition: service_healthy}
     restart: unless-stopped

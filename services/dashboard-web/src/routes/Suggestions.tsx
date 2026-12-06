@@ -326,7 +326,7 @@ export function Suggestions() {
           body={
             query || direction !== 'any' || size !== 'any'
               ? 'Clear the filters to see the whole queue.'
-              : 'Every proposal the agent has made has been decided. New ones arrive as stock, sales and expiry change.'
+              : 'Everything the agent suggested has been decided and moved to the log. Ask for a fresh set with "Run store review now"; the nightly review files one too.'
           }
           actions={
             query || direction !== 'any' || size !== 'any' ? (
@@ -342,9 +342,12 @@ export function Suggestions() {
                 Clear filters
               </Button>
             ) : (
-              <Button variant="secondary" onClick={() => navigate('/activity')}>
-                See what was applied
-              </Button>
+              <>
+                <Button onClick={() => navigate('/commerce/agent')}>Run store review now</Button>
+                <Button variant="secondary" onClick={() => navigate('/activity')}>
+                  See what was applied
+                </Button>
+              </>
             )
           }
         />

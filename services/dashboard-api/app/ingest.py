@@ -131,7 +131,10 @@ async def _proposal(p):
                     )
                     if twin:
                         status, duplicate_of = "superseded", twin["decision_id"]
-            if status == "pending":
+            if status in ("pending", "hold"):
+                # The agent's newest word on this product replaces its older one: a new
+                # suggestion takes the pending card's place, and a hold ("no change")
+                # withdraws it, so the manager is never asked about a stale suggestion.
                 previous = await conn.fetch(
                     """UPDATE proposals SET status='superseded',decided_at=now(),decided_by='system'
                     WHERE product_id=$1 AND status='pending' RETURNING *""",

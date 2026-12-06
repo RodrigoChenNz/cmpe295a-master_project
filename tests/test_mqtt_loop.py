@@ -21,6 +21,8 @@ async def test_full_mqtt_loop_to_confirmed_emulated_shelf(
     monkeypatch.setattr(settings, "mqtt_enabled", True)
     monkeypatch.setattr(settings, "mqtt_client_id", "shelfiq-test-api")
     monkeypatch.setenv("DATABASE_URL", os.environ["TEST_DATABASE_URL"])
+    # This test is the continuous loop itself; by default suggestions are filed on request.
+    monkeypatch.setenv("LIVE_PROPOSALS", "1")
     monkeypatch.setenv("MQTT_PORT", "11883")
     monkeypatch.setenv("DEVICE_STATE", str(tmp_path / "device.sqlite3"))
     monkeypatch.setenv("PRICING_POLICY", algorithm)

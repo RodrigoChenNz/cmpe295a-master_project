@@ -506,3 +506,17 @@ async def test_a_silent_lcd_label_goes_offline_after_three_missed_heartbeats(dat
     )
     assert await ingest.mark_stale_labels() == 0
     assert await database.fetchval("SELECT status FROM shelf_labels WHERE label_id='SHLF-0142'") == "online"
+
+
+async def test_a_hold_withdraws_the_products_stale_suggestion(database):
+    """A later run that finds nothing to change takes the earlier suggestion off the
+    manager's desk: the agent's newest word on a product replaces its older one."""
+    stale = proposal(proposed_price=11.4)
+    await submit(stale)
+    assert await database.fetchval("SELECT status FROM proposals WHERE decision_id=$1", stale["decision_id"]) == "pending"
+    held = proposal(proposed_price=10.4, current_price=10.4, reason_tag="No change needed")
+    await submit(held)
+    rows = {str(r["decision_id"]): r["status"] for r in await database.fetch("SELECT decision_id,status FROM proposals")}
+    assert rows[held["decision_id"]] == "hold"
+    assert rows[stale["decision_id"]] == "superseded", "the stale card left the queue"
+    assert await database.fetchval("SELECT count(*) FROM proposals WHERE status='pending'") == 0
