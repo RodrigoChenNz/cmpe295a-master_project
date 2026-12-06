@@ -9,6 +9,7 @@ quotes to everyone else. Nothing in this module touches the database.
 """
 
 import secrets
+from types import SimpleNamespace
 from typing import Any, Literal
 from uuid import uuid4
 
@@ -57,6 +58,9 @@ class _AtPath:
 
     async def __call__(self, scope, receive, send):
         if scope["type"] == "http":
+            # Name the route for the metrics middleware (a plain Starlette route does not),
+            # so connector traffic shows up as /mcp on the Grafana board, not as "unmatched".
+            scope["route"] = SimpleNamespace(path=self.path)
             scope = {**scope, "path": self.path, "raw_path": self.path.encode()}
         await self.app(scope, receive, send)
 
