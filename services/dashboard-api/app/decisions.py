@@ -1,5 +1,6 @@
 """Single transaction and lock order for human and delegated decisions."""
 
+import asyncio
 from datetime import datetime, timezone
 from fastapi import HTTPException
 from . import db, gate, outbox, bus
@@ -177,6 +178,20 @@ async def decide(
                     reason,
                 )
             await outcome(conn, row, status, actor, None if action == "reject" else final)
+    if result.get("queued") and result.get("delivery") != "daily":
+        # Push the price out now rather than at the next outbox tick, and say
+        # truthfully whether it reached the broker: "published" used to be False
+        # for every approval, and the console told the manager the shelf network
+        # was down while the price was already on its way.
+        await outbox.drain()
+        for _ in range(10):  # the outbox worker may hold the lock; give it up to a second
+            if not await db.fetchval(
+                "SELECT EXISTS(SELECT 1 FROM message_outbox WHERE topic=$1 AND sent_at IS NULL)",
+                f"retail/price/{product_id}",
+            ):
+                result["published"] = True
+                break
+            await asyncio.sleep(0.1)
     bus.emit("suggestions", decided=[str(decision_id)], product_id=product_id, status=status)
     return dict(
         decision_id=str(decision_id),
