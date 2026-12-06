@@ -2,6 +2,21 @@
 # certificate itself (Let's Encrypt, ZeroSSL as fallback) for SITE_HOST.
 {$SITE_HOST} {
 	encode zstd gzip
+	# Who visits what: one JSON line per request, rotated (20 MiB x 5, 30 days).
+	# `tools/cloud/azure.sh traffic` summarises it.
+	log {
+		output file /data/access.log {
+			roll_size 20MiB
+			roll_keep 5
+			roll_keep_for 720h
+		}
+		format json
+	}
+	# Grafana (its own login) for the team; Prometheus stays inside the VM.
+	redir /grafana /grafana/ 308
+	handle /grafana/* {
+		reverse_proxy grafana:3000
+	}
 
 	# The mock competitor stores, under a path so one hostname is enough. The
 	# service builds its own links from COMPETITORS_PUBLIC_URL, which includes

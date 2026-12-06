@@ -40,8 +40,9 @@ it: `tools/cloud/azure.sh ssh`, then `cat ~/shelfiq/.env`.
   `MQTT_SHELF_PASSWORD` in `~/shelfiq/.env`) that can read `retail/price/+` and
   the display map and write only its own `retail/shelf/{label}` reports. The services use a separate anonymous listener that stays
   inside the Docker network.
-- Not routed, so not public: `/metrics`, `/docs`, PostgreSQL, Redis, Grafana and
-  Prometheus (reach them over `ssh -L` if needed).
+- Not routed, so not public: `/metrics`, `/docs`, PostgreSQL, Redis and Prometheus
+  (reach them over `ssh -L` if needed). Grafana is routed at `/grafana` behind its
+  own login; see "Watching it run" below.
 
 ## A buyer's agent against the hosted store
 
@@ -106,3 +107,22 @@ The hosted store publishes an MCP connector at `/mcp` and no-login pages at
 pages next to the console's own storefront at `/shop`; Caddy routes them to
 the API (`services/dashboard-web/Caddyfile`). See
 [CONNECT_YOUR_AGENT.md](CONNECT_YOUR_AGENT.md).
+
+## Watching it run
+
+- **Grafana**: <https://shelfiq-sjsu.northcentralus.cloudapp.azure.com/grafana>, user
+  `admin`, password `GRAFANA_PASSWORD` in `~/shelfiq/.env` on the VM. The ShelfIQ board
+  shows requests and p95 latency by route, status mix, the MQTT ingest queue, the
+  outbox, cache hit rate, orders and owner decisions, database connections, and a
+  row for visitors' agents (connector calls, pages, storefront API, errors).
+  Prometheus scrapes the API every 5 seconds and keeps two days; it listens only on
+  the VM's loopback (`ssh -L 9090:127.0.0.1:9090` to look at it).
+- **Who requested what**: Caddy writes one JSON line per request to a rotated access
+  log (20 MiB x 5 files, 30 days). `tools/cloud/azure.sh traffic [n]` summarises the
+  last n lines: requests per area (connector, pages, storefront, console), error
+  counts, average time, busiest paths, distinct visitor addresses.
+- **Container logs**: `tools/cloud/azure.sh logs [service]` follows them. Docker keeps
+  them as json-file logs capped at 20 MB x 5 per container, so the disk cannot fill.
+- **Traffic limits**: TLS 1.3 and HSTS at Caddy, request bodies capped at 1 MB; the
+  storefront, the public pages and every connector tool share a limit of 180 requests
+  per minute per visitor address; the broker's public listener needs the shelf login.

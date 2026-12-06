@@ -10,8 +10,15 @@
 #
 # .env on the host needs SITE_HOST (the DNS name that points at this machine),
 # SESSION_COOKIE_SECURE=true and real secrets; tools/cloud/azure.sh writes it.
+# Every container's stdout is kept by Docker as json-file logs; without a cap they
+# grow forever. 20 MB x 5 files per service is weeks of traffic for this demo.
+x-logging: &logging
+  driver: json-file
+  options: {max-size: "20m", max-file: "5"}
+
 services:
   edge:
+    logging: *logging
     build:
       context: ../../services/dashboard-web
       dockerfile: Dockerfile.static
@@ -32,6 +39,7 @@ services:
       competitors: {condition: service_healthy}
     restart: unless-stopped
   mosquitto:
+    logging: *logging
     # Shelf labels on the internet (edge/esp32-lcd) connect to the VM's port 1883.
     # That is the broker's second listener: login "shelf" + read-only ACL. The
     # services keep the anonymous listener, which stays inside the Docker network.
@@ -57,6 +65,7 @@ services:
     # the built console instead.
     profiles: ["dev"]
   dashboard-api:
+    logging: *logging
     # Behind Caddy the API sees plain HTTP; trusting the proxy's X-Forwarded-*
     # headers makes request.base_url https://SITE_HOST, so the storefront's
     # product and media URLs come out as https links.
@@ -66,8 +75,31 @@ services:
       SESSION_COOKIE_SECURE: "true"
       UCP_BASE_URL: https://${SITE_HOST}
   competitors:
+    logging: *logging
     environment:
       COMPETITORS_PUBLIC_URL: https://${SITE_HOST}/competitors
+  postgres:
+    logging: *logging
+  redis:
+    logging: *logging
+  simulator:
+    logging: *logging
+  forecaster:
+    logging: *logging
+  pricing-agent:
+    logging: *logging
+  device-emulator:
+    logging: *logging
+  # Observability (docker-compose.observability.yml is part of the hosted stack).
+  # Prometheus stays on the VM's loopback; Grafana is served by Caddy at /grafana
+  # behind its own login (admin / GRAFANA_PASSWORD in ~/shelfiq/.env).
+  prometheus:
+    logging: *logging
+  grafana:
+    logging: *logging
+    environment:
+      GF_SERVER_ROOT_URL: https://${SITE_HOST}/grafana/
+      GF_SERVER_SERVE_FROM_SUB_PATH: "true"
 volumes:
   caddy-data:
   caddy-config:

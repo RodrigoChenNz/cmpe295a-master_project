@@ -6,6 +6,7 @@
 #   tools/cloud/azure.sh reset [--run]   # hosted store back to its baseline (then one nightly run), from the laptop
 #   tools/cloud/azure.sh status     # power state, address, container list
 #   tools/cloud/azure.sh logs [svc] # follow compose logs on the VM
+#   tools/cloud/azure.sh traffic [n] # who requested what: the last n (2000) lines of the Caddy access log, summarised
 #   tools/cloud/azure.sh ssh        # a shell on the VM
 #   tools/cloud/azure.sh stop       # deallocate: no compute charge while idle (data kept)
 #   tools/cloud/azure.sh start      # power back on (the DNS name stays; the stack restarts itself)
@@ -24,7 +25,7 @@ DNS_LABEL="${SHELFIQ_DNS_LABEL:-shelfiq-sjsu}"    # -> ${DNS_LABEL}.${LOCATION}.
 ADMIN="${SHELFIQ_ADMIN:-shelfiq}"
 KEY="${SHELFIQ_SSH_KEY:-$HOME/.ssh/shelfiq_azure}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-COMPOSE_FILES="-f infra/compose/docker-compose.yml -f infra/compose/docker-compose.software.yml -f infra/compose/docker-compose.cloud.yml"
+COMPOSE_FILES="-f infra/compose/docker-compose.yml -f infra/compose/docker-compose.software.yml -f infra/compose/docker-compose.observability.yml -f infra/compose/docker-compose.cloud.yml"
 
 if ! command -v az >/dev/null 2>&1 && [ -x "/c/Program Files/Microsoft SDKs/Azure/CLI2/wbin/az" ]; then
   export PATH="$PATH:/c/Program Files/Microsoft SDKs/Azure/CLI2/wbin"
@@ -121,6 +122,8 @@ PY"
   echo "Store:   https://$host            (console sign-in: admin@admin.com, password in ~/shelfiq/.env on the VM)"
   echo "Buyers:  SHELFIQ_STORE_URL=https://$host  COMPETITORS_URL=https://$host/competitors"
   echo "Labels:  MQTT_BROKER=$host  MQTT_PORT=1883  MQTT_USER=shelf  MQTT_PASSWORD=<MQTT_SHELF_PASSWORD in ~/shelfiq/.env>"
+  echo "Agents:  https://$host/mcp (connector)  https://$host/catalog (pages)"
+  echo "Grafana: https://$host/grafana  (admin, GRAFANA_PASSWORD in ~/shelfiq/.env); traffic: tools/cloud/azure.sh traffic"
 }
 
 status() {
@@ -134,9 +137,10 @@ case "${1:-}" in
   status)  status ;;
   logs)    remote "cd ~/shelfiq/app && sudo docker compose --env-file .env $COMPOSE_FILES logs -f --tail=100 ${2:-}" ;;
   reset)   remote "cd ~/shelfiq/app && python3 tools/demo_reset.py --api https://$(fqdn) ${2:-}" ;;
+  traffic) remote "sudo docker exec rp-edge tail -n ${2:-2000} /data/access.log 2>/dev/null | python3 ~/shelfiq/app/tools/cloud/traffic_summary.py" ;;
   ssh)     shift; remote "$@" ;;   # no arguments: a shell on the VM; with: run that command there
   stop)    az vm deallocate -g "$RG" -n "$VM" -o none && echo "deallocated: no compute charges until start" ;;
   start)   az vm start -g "$RG" -n "$VM" -o none && echo "running: https://$(fqdn)" ;;
   destroy) az group delete -n "$RG" --yes --no-wait && echo "deleting resource group $RG" ;;
-  *) sed -n '2,16p' "$0"; exit 1 ;;
+  *) sed -n '2,17p' "$0"; exit 1 ;;
 esac
