@@ -32,7 +32,7 @@ fi
 
 fqdn() { az vm show -d -g "$RG" -n "$VM" --query fqdns -o tsv; }
 ip()   { az vm show -d -g "$RG" -n "$VM" --query publicIps -o tsv; }
-remote() { ssh -i "$KEY" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20 "$ADMIN@$(fqdn)" "$@"; }
+remote() { ssh -i "$KEY" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 "$ADMIN@$(fqdn)" "$@"; }
 
 create() {
   [ -f "$KEY" ] || ssh-keygen -t ed25519 -N "" -f "$KEY" -C "shelfiq-azure" -q
@@ -58,7 +58,15 @@ fi
 mkdir -p ~/shelfiq
 REMOTE
   echo "== shipping this checkout (committed files only)"
-  (cd "$ROOT" && git archive --format=tar HEAD) | remote 'rm -rf ~/shelfiq/app && mkdir -p ~/shelfiq/app && tar -x -C ~/shelfiq/app && ln -sfn ~/shelfiq/.env ~/shelfiq/app/.env'
+  # Compressed, and retried: a home connection drops a long ssh pipe now and then,
+  # and a half-shipped tree must never be what gets built.
+  for attempt in 1 2 3; do
+    if (cd "$ROOT" && git archive --format=tar.gz HEAD) | remote 'rm -rf ~/shelfiq/app && mkdir -p ~/shelfiq/app && tar -xz -C ~/shelfiq/app && ln -sfn ~/shelfiq/.env ~/shelfiq/app/.env'; then
+      break
+    fi
+    [ "$attempt" = 3 ] && { echo "shipping failed three times; check the connection and run deploy again" >&2; exit 1; }
+    echo "   connection dropped while shipping; retrying ($attempt/3)"; sleep 5
+  done
   echo "== writing ~/shelfiq/.env once, with generated secrets (later deploys only add missing keys)"
   remote "SITE_HOST='$host' python3 - <<'PY'
 import os, pathlib, secrets
