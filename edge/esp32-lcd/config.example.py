@@ -27,7 +27,7 @@ DISPLAYS = [
     {"sku": "SKU-003", "sda": 16, "scl": 17, "name": "EGGS FREERANGE", "label": "SHLF-0121"},
 ]
 SHOW_REASON = True   # "$3.49 Demand up" on line 2 instead of the price alone
-DYNAMIC_MAP = False  # True: the console may re-point a display over retail/config/display_map
+DYNAMIC_MAP = True   # follow the console: it re-points a display over retail/config/display_map
 
 # The older single-network form still works:
 # WIFI_SSID = "..."; WIFI_PASSWORD = "..."; MQTT_BROKER = "192.168.1.10"; MQTT_PORT = 1883

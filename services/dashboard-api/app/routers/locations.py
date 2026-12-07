@@ -200,8 +200,7 @@ async def list_locations(
     nodes = await db.fetch(
         """SELECT l.location_id, l.parent_id, l.name, l.depth, l.sort_order,
                   coalesce(sl.slots, 0)  AS slot_count,
-                  coalesce(sl.filled, 0) AS filled_count,
-                  coalesce(pr.n, 0)      AS product_count
+                  coalesce(sl.filled, 0) AS filled_count
              FROM locations l
              LEFT JOIN LATERAL (
                   SELECT count(*) AS slots, count(lab.label_id) AS filled
@@ -209,12 +208,19 @@ async def list_locations(
                     LEFT JOIN shelf_labels lab ON lab.slot_code = s.slot_code
                    WHERE s.location_id = l.location_id
              ) sl ON TRUE
-             LEFT JOIN LATERAL (
-                  SELECT count(*) AS n FROM products p
-                   WHERE p.location_id = l.location_id AND p.archived_at IS NULL
-             ) pr ON TRUE
             ORDER BY l.sort_order, l.name"""
     )
+    # A product is wherever its labels hang (migration 019), so it can be in
+    # several locations; counted once per location and once per branch.
+    placed = await db.fetch(
+        """SELECT DISTINCT s.location_id, lab.product_id
+             FROM shelf_labels lab
+             JOIN location_slots s ON s.slot_code = lab.slot_code
+             JOIN products p ON p.product_id = lab.product_id AND p.archived_at IS NULL"""
+    )
+    products_at: dict[str, set[str]] = {}
+    for r in placed:
+        products_at.setdefault(r["location_id"], set()).add(r["product_id"])
 
     slots = await db.fetch(
         """SELECT s.slot_code, s.location_id, s.sort_order,
@@ -241,6 +247,11 @@ async def list_locations(
         for node in by_parent.get(parent_id, []):
             path = trail + [node["name"]]
             children = nest(node["location_id"], path)
+            own = products_at.get(node["location_id"], set())
+            node["product_count"] = len(own)
+            # The branch's products as a set, so one product with labels in two
+            # of its bays counts once. Not sent: _clean drops private keys.
+            node["_products"] = own.union(*(c["_products"] for c in children))
             # A zone's own slot_count is 0, and rendering that beside "Grocery
             # hall" reads as an empty zone. The rolled-up figure is the one a
             # person means when they look at a branch.
@@ -250,9 +261,7 @@ async def list_locations(
             node["descendant_filled"] = node["filled_count"] + sum(
                 c["descendant_filled"] for c in children
             )
-            node["descendant_products"] = node["product_count"] + sum(
-                c["descendant_products"] for c in children
-            )
+            node["descendant_products"] = len(node["_products"])
             node["level_name"] = _level_name(levels, node["depth"])
             node["path"] = " › ".join(path)
             node["children"] = children
@@ -289,7 +298,7 @@ async def list_locations(
             "by_depth": {str(d): c for d, c in sorted(by_depth.items())},
             "slots": len(slots),
             "empty_slots": sum(1 for s in slots if s["label_id"] is None),
-            "products": sum(n["product_count"] for n in nodes),
+            "products": len({r["product_id"] for r in placed}),
         },
     }
 
@@ -368,10 +377,11 @@ async def put_levels(
 
 
 def _clean(nodes: list[dict]) -> list[dict]:
-    """serialize.row over a nested structure, children included."""
+    """serialize.row over a nested structure, children included. Keys starting
+    with "_" are working values, not part of the response."""
     out = []
     for n in nodes:
-        row = serialize.row({k: v for k, v in n.items() if k != "children"})
+        row = serialize.row({k: v for k, v in n.items() if k != "children" and not k.startswith("_")})
         row["children"] = _clean(n["children"])
         out.append(row)
     return out
@@ -411,9 +421,13 @@ async def impact(
                                         WHERE location_id IN
                                               (SELECT location_id FROM sub)))
                                                                     AS paired_labels,
-               (SELECT count(*) FROM products p
+               (SELECT count(DISTINCT l.product_id) FROM shelf_labels l
+                  JOIN products p ON p.product_id = l.product_id
                  WHERE p.archived_at IS NULL
-                   AND p.location_id IN (SELECT location_id FROM sub))  AS products
+                   AND l.slot_code IN (SELECT slot_code FROM location_slots
+                                        WHERE location_id IN
+                                              (SELECT location_id FROM sub)))
+                                                                    AS products
         """,
         location_id,
     )
@@ -742,13 +756,17 @@ async def delete_location(
             if node is None:
                 raise HTTPException(status.HTTP_404_NOT_FOUND, "No such location.")
 
-            # Products are not deleted with the location: ON DELETE SET NULL
-            # leaves them in the catalogue, unassigned.
+            # Products are not deleted with the location. Their labels here
+            # lose their position (ON DELETE SET NULL); these are the products
+            # those labels show.
             product_count = await conn.fetchval(
                 _DESCENDANTS
-                + """SELECT count(*) FROM products
-                      WHERE archived_at IS NULL
-                        AND location_id IN (SELECT location_id FROM sub)""",
+                + """SELECT count(DISTINCT l.product_id) FROM shelf_labels l
+                       JOIN products p ON p.product_id = l.product_id
+                      WHERE p.archived_at IS NULL
+                        AND l.slot_code IN (SELECT slot_code FROM location_slots
+                                             WHERE location_id IN
+                                                   (SELECT location_id FROM sub))""",
                 location_id,
             )
 
@@ -782,9 +800,9 @@ async def delete_location(
                     f"under it, {slot_count} "
                     f"{'position' if slot_count == 1 else 'positions'}, takes "
                     f"the position off {label_count} "
-                    f"{'label' if label_count == 1 else 'labels'}, and leaves "
-                    f"{product_count} {'product' if product_count == 1 else 'products'} "
-                    "unassigned. Confirm those numbers to proceed.",
+                    f"{'label' if label_count == 1 else 'labels'}, which show "
+                    f"{product_count} {'product' if product_count == 1 else 'products'}. "
+                    "Confirm those numbers to proceed.",
                 )
             if (expect_slots, expect_labels, expect_products) != (
                 slot_count, label_count, product_count

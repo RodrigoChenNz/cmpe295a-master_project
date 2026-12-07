@@ -42,8 +42,11 @@ board also subscribes to retail/config/display_map. A retained message there
 decides which product each LCD shows and the name on its line 1, with no
 re-flashing. An entry that has a "label" (the console's label id, e.g.
 "SHLF-0142") goes to the display whose config.DISPLAYS entry has the same
-"label"; the console publishes the map in this form whenever a label is
-paired or reassigned. An entry without a "label" goes to the display at the
+"label"; the console (dashboard-api gate.publish_display_map) publishes the
+map in this form whenever an LCD label is linked, unlinked or its product is
+renamed, and each time it connects to the broker. "sku": null means the label
+is linked to nothing: that display shows "Not linked" and its label id until
+it is linked again. An entry without a "label" goes to the display at the
 same position (entry 0 = first display in config.DISPLAYS). Entries for labels
 this board does not have are ignored. An entry replaces that display's sku and
 name (no name = SKU layout); displays with no entry keep what config.py says.
@@ -62,7 +65,7 @@ MAP_TOPIC = "retail/config/display_map"
 DYNAMIC_MAP = getattr(config, "DYNAMIC_MAP", False)
 SHOW_REASON = getattr(config, "SHOW_REASON", False)
 SEEN_MAX = 100   # latest live price kept in RAM for this many products (DYNAMIC_MAP only)
-FIRMWARE = "esp32-lcd/2.0"   # named in every shelf report, so the console knows what it talks to
+FIRMWARE = "esp32-lcd/2.1"   # named in every shelf report, so the console knows what it talks to
 PING_MS = 15000       # half the MQTT keepalive: without pings the broker (and a phone
                       # hotspot's NAT) drops the session after 45 s and the board is
                       # deaf for the next minute
@@ -223,8 +226,8 @@ def report(c, s, event, price=None, lines=None, publication_id=None):
     umqtt.simple waits for a QoS 1 acknowledgement by reading the socket, so a
     publish nested in a callback swallows another publish's acknowledgement
     and blocks until the broker times the board out. The main loop sends."""
-    if not s["label"] or not time_synced:
-        return
+    if not s["label"] or s["sku"] is None or not time_synced:
+        return   # an unlinked display has no product to report (the contract needs one)
     obs = {"label_id": s["label"], "product_id": s["sku"], "event": event,
            "ts": iso_now(), "firmware": FIRMWARE, "emulated": False}
     r = wifi_rssi()
@@ -255,8 +258,11 @@ def apply_map(entries):
     for pos, e in enumerate(entries):
         if not isinstance(e, dict):
             continue
-        sku, name = e.get("sku"), e.get("name")
-        if not isinstance(sku, str) or not sku or len(sku) > 15:
+        if "sku" not in e:
+            continue
+        sku, name = e["sku"], e.get("name")
+        # None: the console has this label linked to nothing.
+        if sku is not None and (not isinstance(sku, str) or not sku or len(sku) > 15):
             continue
         name = name[:16] if isinstance(name, str) and name else None
         label = e.get("label")
@@ -276,12 +282,21 @@ def current_map():
     out = []
     for i in range(len(DISPLAYS)):
         s = SLOTS.get(i)
-        out.append({"sku": s["sku"], "name": s["name"]} if s else {})
+        out.append({"label": s["label"], "sku": s["sku"], "name": s["name"]} if s else {})
     return out
+
+def unlinked(s):
+    """The console has this label linked to no product: say so, like an e-ink
+    label that isn't set up, rather than keep showing the last product."""
+    s["lcd"].write_line(0, "Not linked")
+    s["lcd"].write_line(1, s["label"] or "")
 
 def refresh(s):
     """A display was pointed at another product: draw what we know about it."""
     sku = s["sku"]
+    if sku is None:
+        unlinked(s)
+        return
     if sku in seen:
         price, reason = seen[sku]
         draw(s, price, reason)
@@ -311,6 +326,9 @@ if DYNAMIC_MAP:
 
 # ---- on boot: show the last known price straight away ----
 for s in SLOTS.values():
+    if s["sku"] is None:
+        unlinked(s)
+        continue
     saved = load_last(s["sku"])
     if saved:
         draw(s, saved[0], "[cached]", True)
@@ -451,7 +469,9 @@ while True:
             print("MQTT connected, following", BROKER.get("name", BROKER["host"]), "at", BROKER["host"], "- subscribed to", TOPIC)
             last_ping = last_beat = time.ticks_ms()
             for s in SLOTS.values():
-                if s["sku"] not in last:
+                if s["sku"] is None:
+                    unlinked(s)
+                elif s["sku"] not in last:
                     s["lcd"].write_line(0, "Waiting for")
                     s["lcd"].write_line(1, "price...")
                 report(client, s, "heartbeat")

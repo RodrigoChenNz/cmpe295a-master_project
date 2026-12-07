@@ -41,8 +41,6 @@ export function Locations() {
   const navigate = useNavigate();
   const { user, toast, reloadMeta } = useShell();
   const canEdit = isManagerRole(user.role);
-  // Linking products is a catalogue edit, which staff may make.
-  const canLink = user.role !== 'viewer';
 
   const [selected, setSelected] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
@@ -63,7 +61,6 @@ export function Locations() {
   const [impact, setImpact] = useState<LocationImpact | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [editingLevels, setEditingLevels] = useState(false);
-  const [linkOpen, setLinkOpen] = useState(false);
 
   const res = useResource(() => api.locations(), []);
   useStreamEvents(['locations', 'labels', 'price', 'products'], res.reload);
@@ -502,11 +499,7 @@ export function Locations() {
           )}
         </section>
 
-        <ProductsHere
-          node={selectedNode}
-          canLink={canLink}
-          onAdd={() => setLinkOpen(true)}
-        />
+        <ProductsHere node={selectedNode} />
       </div>
 
       {addModal()}
@@ -514,18 +507,6 @@ export function Locations() {
       {renameModal()}
       {deleteModal()}
       {levelsModal()}
-      {linkOpen && selectedNode && (
-        <LinkProductsModal
-          node={selectedNode}
-          onClose={() => setLinkOpen(false)}
-          onLinked={(n) => {
-            setLinkOpen(false);
-            toast(`${n} ${plural(n, 'product')} linked to ${selectedNode.name}.`);
-            res.reload();
-            reloadMeta();
-          }}
-        />
-      )}
     </div>
   );
 
@@ -751,9 +732,9 @@ export function Locations() {
               {impact.products > 0 && (
                 <p>
                   <strong>{impact.products}</strong>{' '}
-                  {plural(impact.products, 'product')} linked here will become{' '}
-                  <strong>unassigned</strong>. They stay in the catalogue and can
-                  be linked somewhere else.
+                  {plural(impact.products, 'product')} shown by those labels will
+                  have no place here any more. They stay in the catalogue, and
+                  give their labels new positions to place them again.
                 </p>
               )}
               <p className={s.confirmNote}>
@@ -814,59 +795,47 @@ function SlotRow({
   );
 }
 
-/** The products linked to the selection and everything under it — or, with
- *  the whole store selected, the ones not linked anywhere yet. */
-function ProductsHere({
-  node,
-  canLink,
-  onAdd,
-}: {
-  node: LocationNode | null;
-  canLink: boolean;
-  onAdd: () => void;
-}) {
+/** The products whose labels hang in the selection or anywhere under it, with
+ *  the labels that put them there. With the whole store selected, it lists
+ *  the products that have no label on a shelf position yet. A product is
+ *  placed by linking a label to it on the product's own page. */
+function ProductsHere({ node }: { node: LocationNode | null }) {
   const navigate = useNavigate();
-  const { toast, reloadMeta } = useShell();
   const location = node ? node.location_id : 'unassigned';
   const res = useResource(
     () => api.products({ location, page_size: 200, sort: 'name' }),
     [location],
   );
-  useStreamEvents(['products', 'locations'], res.reload);
+  useStreamEvents(['products', 'locations', 'labels'], res.reload);
   const rows = res.data?.rows ?? [];
   const total = res.data?.total ?? 0;
 
-  const unlink = async (p: Product) => {
-    try {
-      await api.setProductsLocation([p.product_id], null);
-      toast(`${p.name} is no longer linked to a location.`);
-      res.reload();
-      reloadMeta();
-    } catch (err) {
-      toast(err instanceof ApiError ? err.message : 'Could not unlink it.', 'bad');
-    }
-  };
+  const inside = useMemo(() => {
+    const ids = new Set<string>();
+    const walk = (n: LocationNode) => { ids.add(n.location_id); n.children.forEach(walk); };
+    if (node) walk(node);
+    return ids;
+  }, [node]);
+
+  /** This product's labels that hang inside the selection. */
+  const labelsHere = (p: Product) =>
+    p.labels.filter((l) => l.location_id && inside.has(l.location_id));
 
   return (
     <section className={`card ${s.slotCard}`}>
       <div className={s.productsHead}>
         <div>
           <h3 className={s.productsTitle}>
-            {node ? `Products in ${node.name}` : 'Products not linked to a location'}
+            {node ? `Products in ${node.name}` : 'Products not on a shelf'}
           </h3>
           <p className={s.productsSub}>
             {node
-              ? `${total} ${plural(total, 'product')}, including everything inside it.`
+              ? `${total} ${plural(total, 'product')} shown by labels here, including everything inside it.`
               : total
-                ? 'Select a location on the left, then add products to it.'
-                : 'Every product is linked to a location.'}
+                ? 'None of their labels has a position yet. Open a product to link a label to it.'
+                : 'Every product has a label on a shelf.'}
           </p>
         </div>
-        {node && canLink && (
-          <Button size="toolbar" onClick={onAdd}>
-            Add products here
-          </Button>
-        )}
       </div>
 
       {res.error ? (
@@ -876,7 +845,7 @@ function ProductsHere({
       ) : rows.length === 0 ? (
         <div className={s.slotEmpty}>
           <p className={s.slotEmptyTitle}>
-            {node ? 'No products here yet' : 'Nothing waiting to be linked'}
+            {node ? 'No product has a label here yet' : 'Nothing waiting for a label'}
           </p>
         </div>
       ) : (
@@ -886,156 +855,44 @@ function ProductsHere({
               <tr>
                 <th className={`${s.th} ${s.thFirst}`}>Product</th>
                 <th className={s.th}>SKU</th>
-                <th className={s.th}>Category</th>
-                {node && <th className={s.th}>Where</th>}
-                <th className={`${s.th} ${s.thLast}`} />
+                <th className={s.th}>{node ? 'Labels here' : 'Labels'}</th>
+                <th className={`${s.th} ${s.thLast}`}>{node ? 'Where' : 'Category'}</th>
               </tr>
             </thead>
             <tbody>
-              {rows.map((p) => (
-                <tr
-                  key={p.product_id}
-                  className={s.row}
-                  data-clickable
-                  onClick={() => navigate(`/products/${p.product_id}`)}
-                >
-                  <td className={s.td}>{p.name}</td>
-                  <td className={`${s.td} ${s.mono}`}>{p.sku ?? '—'}</td>
-                  <td className={s.td}>
-                    {p.category ? <CategoryPill category={p.category} /> : <span className={s.none}>—</span>}
-                  </td>
-                  {node && <td className={`${s.td} ${s.whereCell}`}>{p.location_path}</td>}
-                  <td className={`${s.td} ${s.right}`}>
-                    {node && canLink && (
-                      <button
-                        type="button"
-                        className={s.unlinkBtn}
-                        onClick={(e) => { e.stopPropagation(); unlink(p); }}
-                      >
-                        Unlink
-                      </button>
-                    )}
-                  </td>
-                </tr>
-              ))}
+              {rows.map((p) => {
+                const here = node ? labelsHere(p) : [];
+                const where = [...new Set(here.map((l) => l.location_path).filter(Boolean))];
+                return (
+                  <tr
+                    key={p.product_id}
+                    className={s.row}
+                    data-clickable
+                    onClick={() => navigate(`/products/${p.product_id}`)}
+                  >
+                    <td className={s.td}>{p.name}</td>
+                    <td className={`${s.td} ${s.mono}`}>{p.sku ?? '—'}</td>
+                    <td className={`${s.td} ${s.mono}`}>
+                      {node
+                        ? here.map((l) => (l.slot_code ? `${l.label_id} · ${l.slot_code}` : l.label_id)).join(', ')
+                        : p.label_count
+                          ? `${p.label_count} ${plural(p.label_count, 'label')}, no position`
+                          : <span className={s.none}>No label yet</span>}
+                    </td>
+                    <td className={`${s.td} ${node ? s.whereCell : ''}`}>
+                      {node
+                        ? where.join('; ')
+                        : p.category
+                          ? <CategoryPill category={p.category} />
+                          : <span className={s.none}>—</span>}
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
       )}
     </section>
-  );
-}
-
-/** Pick products and link them all to one location. Defaults to the ones not
- *  linked anywhere, which is the common case right after a catalogue import. */
-function LinkProductsModal({
-  node,
-  onClose,
-  onLinked,
-}: {
-  node: LocationNode;
-  onClose: () => void;
-  onLinked: (count: number) => void;
-}) {
-  const [q, setQ] = useState('');
-  const [onlyUnlinked, setOnlyUnlinked] = useState(true);
-  const [picked, setPicked] = useState<Set<string>>(new Set());
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const res = useResource(
-    () =>
-      api.products({
-        q: q.trim() || undefined,
-        location: onlyUnlinked ? 'unassigned' : undefined,
-        page_size: 100,
-        sort: 'name',
-      }),
-    [q, onlyUnlinked],
-  );
-  const rows = res.data?.rows ?? [];
-
-  const toggle = (id: string) =>
-    setPicked((prev) => {
-      const next = new Set(prev);
-      next.has(id) ? next.delete(id) : next.add(id);
-      return next;
-    });
-
-  const link = async () => {
-    if (picked.size === 0) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const result = await api.setProductsLocation([...picked], node.location_id);
-      onLinked(result.count);
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Could not link them.');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <Modal
-      title={`Add products to ${node.name}`}
-      subtitle={node.path}
-      width={600}
-      onClose={onClose}
-      footer={
-        <>
-          <Button variant="secondary" onClick={onClose}>Cancel</Button>
-          <Button busy={busy} aria-disabled={picked.size === 0 || undefined} onClick={link}>
-            {picked.size ? `Link ${picked.size} ${plural(picked.size, 'product')}` : 'Link products'}
-          </Button>
-        </>
-      }
-    >
-      <div className={s.linkBody}>
-        <div className={s.linkTools}>
-          <SearchInput
-            value={q}
-            onChange={setQ}
-            placeholder="Search by name, SKU or brand"
-            aria-label="Search products"
-          />
-          <label className={s.linkToggle}>
-            <input
-              type="checkbox"
-              checked={onlyUnlinked}
-              onChange={(e) => setOnlyUnlinked(e.target.checked)}
-            />
-            Only products not linked yet
-          </label>
-        </div>
-
-        <div className={s.linkList}>
-          {res.loading ? (
-            <SkeletonRows rows={4} columns={2} />
-          ) : rows.length === 0 ? (
-            <p className={s.slotEmptyBody}>
-              {onlyUnlinked
-                ? 'Every product is already linked somewhere. Untick the box to move one here.'
-                : 'No product matches that.'}
-            </p>
-          ) : (
-            rows.map((p) => (
-              <label key={p.product_id} className={s.linkRow}>
-                <input
-                  type="checkbox"
-                  checked={picked.has(p.product_id)}
-                  onChange={() => toggle(p.product_id)}
-                />
-                <span className={s.linkName}>{p.name}</span>
-                <span className={s.linkWhere}>
-                  {p.location_path ?? 'Not linked'}
-                </span>
-              </label>
-            ))
-          )}
-        </div>
-        {error && <p className={s.formError} role="alert">{error}</p>}
-      </div>
-    </Modal>
   );
 }

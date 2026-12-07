@@ -83,7 +83,7 @@ export interface Meta {
     labels_failed: number;
     labels_offline: number;
     out_of_stock: number;
-    /** Products not linked to any location yet. */
+    /** Products with no label at a shelf position yet. */
     unassigned_products: number;
     products: number;
     locations: number;
@@ -141,15 +141,55 @@ export interface Product {
   last_change_dir: 'up' | 'down' | 'flat' | null;
   stock_health: StockHealth | null;
   pending_count: number;
+  /** The label most in need of attention, of all this product's labels
+   *  (failed, offline, syncing, online); its status is the worst of them. */
   label_id: string | null;
   label_kind: LabelKind | null;
   label_status: LabelStatus | null;
   slot_code: string | null;
-  /** Where the product lives in the store, at any level. Null until linked. */
+  /** The first place one of its labels hangs. A product is wherever its
+   *  labels are; `location_paths` lists every place. */
   location_id: string | null;
   location_path: string | null;
   dead_stock_risk: number | null;
   predicted_sellby: string | null;
+  label_count: number;
+  /** Labels that hang somewhere (have a shelf position). */
+  placed_count: number;
+  label_ids: string[];
+  labels: ProductLabelRef[];
+  location_paths: string[];
+}
+
+/** One of a product's labels, as the product list carries it. */
+export interface ProductLabelRef {
+  label_id: string;
+  kind: LabelKind;
+  status: LabelStatus;
+  slot_code: string | null;
+  location_id: string | null;
+  location_path: string | null;
+}
+
+/** One of a product's labels on the product page: what it is, where it
+ *  hangs, and what its glass last reported. */
+export interface ProductLabel {
+  label_id: string;
+  kind: LabelKind;
+  status: LabelStatus;
+  slot_code: string | null;
+  location_path: string | null;
+  last_seen_at: string | null;
+  rssi_dbm: number | null;
+  battery_pct: number | null;
+  firmware: string | null;
+  show_extras: string[];
+  device_id: string | null;
+  paired_at: string | null;
+  emulated: boolean;
+  rendered_line1: string | null;
+  rendered_line2: string | null;
+  rendered_at: string | null;
 }
 
 export interface Facets {
@@ -180,7 +220,8 @@ export interface ProductDetail {
   fields: { pack: string; values: Record<string, unknown> } | null;
   price_history: PricePoint[];
   decisions: Decision[];
-  label: Label | null;
+  /** Every label showing this product, by label id. */
+  labels: ProductLabel[];
   shelf_render: ShelfRender;
   /** Present only on a create that carried an opening price. False means the
    *  price is recorded and audited but still queued for the broker, so the UI
@@ -207,7 +248,6 @@ export interface NewProductBody {
   /** The opening price. Manager only; the API refuses it from anyone else. */
   price: string | null;
   agent_excluded: boolean;
-  location_id?: string | null;
   unit?: string;
   regular_price?: string | null;
   origin?: string | null;
@@ -266,6 +306,8 @@ export interface Suggestion {
   label_kind: LabelKind | null;
   label_status: LabelStatus | null;
   slot_code: string | null;
+  /** How many labels the price would go to; label_id is the worst of them. */
+  label_count: number;
   why: Why;
   shelf_render: ShelfRender;
 }
@@ -409,8 +451,11 @@ export interface ActivityRow {
   decision_id: string | null;
   agent_version: string | null;
   label_id: string | null;
+  /** The worst outcome among the labels this price went to. */
   shelf_result: 'pending' | 'confirmed' | 'failed' | null;
   shelf_settled_at: string | null;
+  /** How many labels this price went to. */
+  label_count?: number;
 }
 
 /* ── Dashboard ────────────────────────────────────────────────────────── */
@@ -531,7 +576,8 @@ export interface LocationNode {
   /** Slots anywhere beneath it — what a person means by a branch's count. */
   descendant_slots: number;
   descendant_filled: number;
-  /** Products linked to this node, and to it plus everything beneath it. */
+  /** Products with a label in this node's positions, and in it plus
+   *  everything beneath it (each product once). */
   product_count: number;
   descendant_products: number;
   path: string;
@@ -575,7 +621,7 @@ export interface LocationImpact {
   slots: number;
   labels: number;
   paired_labels: number;
-  /** Products linked anywhere in the subtree; they become unassigned. */
+  /** Products whose labels hang in the subtree; those labels lose their position. */
   products: number;
   label_ids: string[];
 }
@@ -606,8 +652,6 @@ export interface LabelDetail {
     unit_cost?: string | null;
     location_name?: string | null;
     location_path?: string | null;
-    product_location_id?: string | null;
-    product_location_path?: string | null;
   };
   pushes: LabelPush[];
   events: LabelEvent[];

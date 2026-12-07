@@ -261,6 +261,7 @@ def test_label_config_follows_exactly_the_store_it_was_flashed_for():
         assert ns["BROKER"]["name"] == ("hosted" if target == "hosted" else "laptop") and ns["BROKER"]["host"] == host
         assert "BROKERS" not in ns, "one store only; the board never switches"
         assert [d["label"] for d in ns["DISPLAYS"]] == ["SHLF-0142", "SHLF-0121"]
+        assert ns["DYNAMIC_MAP"] is True, "the board follows the console's display map"
     assert "password" not in mod.render(env, target="local")
     import pytest
 

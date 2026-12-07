@@ -668,3 +668,15 @@
     flex-wrap: wrap;
   }
 }
+
+/* A product with several labels: the worst status, and how many. */
+.labelCell {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.labelCount {
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  color: var(--ink-muted);
+}

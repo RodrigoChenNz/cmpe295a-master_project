@@ -230,9 +230,16 @@ export function Activity() {
                     <td className={`${s.td} ${s.reasonCell}`}>{row.reason_tag}</td>
                     <td className={`${s.td} ${s.labelCell}`}>
                       {row.label_id ? (
-                        <Link className={s.labelLink} to={`/labels?q=${row.label_id}`}>
-                          {row.label_id}
-                        </Link>
+                        <>
+                          <Link className={s.labelLink} to={`/labels?q=${row.label_id}`}>
+                            {row.label_id}
+                          </Link>
+                          {(row.label_count ?? 1) > 1 && (
+                            <span className={s.labelMore} title={`Sent to ${row.label_count} labels`}>
+                              {' '}+{(row.label_count ?? 1) - 1}
+                            </span>
+                          )}
+                        </>
                       ) : (
                         '—'
                       )}

@@ -520,3 +520,132 @@ async def test_a_hold_withdraws_the_products_stale_suggestion(database):
     assert rows[held["decision_id"]] == "hold"
     assert rows[stale["decision_id"]] == "superseded", "the stale card left the queue"
     assert await database.fetchval("SELECT count(*) FROM proposals WHERE status='pending'") == 0
+
+
+async def test_linking_an_lcd_label_moves_its_board_through_the_display_map(database, monkeypatch):
+    """A Wi-Fi LCD has no device id for a label config: the console tells its
+    board which product to show through the retained display map, sent before
+    the price so the board can confirm that price."""
+    from app import auth, gate
+    from app.routers import labels
+
+    await database.execute("""INSERT INTO products(product_id,name,unit_cost,min_price,max_price,auto_approve_pct,stock_on_hand)
+        VALUES('SKU-003','Free range eggs',3,4,8,5,50)""")
+    await database.execute("""INSERT INTO price_history(product_id,price,reason_tag,approval,approved_by,ts)
+        VALUES('SKU-003',5.99,'Initial price','manager','fixture',now()-interval '1 day')""")
+    await database.execute("INSERT INTO shelf_labels(label_id,kind) VALUES('SHLF-002','eink')")
+    sent = []
+
+    async def publish(topic, payload, **kwargs):
+        sent.append((topic, payload, kwargs.get("retain")))
+        return True
+
+    monkeypatch.setattr(bus, "publish", publish)
+    user = auth.CurrentUser("tester", "Test Manager", "manager", "tester@example.com")
+
+    def maps():
+        return [p for t, p, retain in sent if t == gate.DISPLAY_MAP_TOPIC and retain]
+
+    await labels.pair("SHLF-001", labels.PairBody(product_id=None), user)
+    assert maps()[-1]["displays"] == [{"label": "SHLF-001", "sku": None, "name": None}], \
+        "unlinked: the board shows Not linked; the e-ink label is not on the map"
+
+    await labels.pair("SHLF-001", labels.PairBody(product_id="SKU-003"), user)
+    assert maps()[-1]["displays"] == [{"label": "SHLF-001", "sku": "SKU-003", "name": "FREE RANGE EGGS"}]
+    # The price follows through the outbox, so the board already shows SKU-003
+    # when it arrives and draws (and confirms) the console's exact lines.
+    assert await database.fetchval(
+        "SELECT count(*) FROM label_pushes WHERE label_id='SHLF-001' AND product_id='SKU-003'"
+    ) == 1
+
+    sent.clear()
+    await database.execute("UPDATE products SET name='Brown eggs' WHERE product_id='SKU-003'")
+    await gate.republish_product_labels("SKU-003")
+    assert maps()[-1]["displays"][0]["name"] == "BROWN EGGS", "a rename reaches line 1"
+
+
+async def test_a_product_shows_on_every_label_and_is_wherever_they_hang(database, monkeypatch):
+    """A product may have several labels (migration 019). It is listed once, a
+    price goes to each label and each confirms on its own, and the product is
+    in every place one of its labels hangs."""
+    from app import auth, gate
+    from app.routers import labels, products
+
+    await database.execute(
+        "INSERT INTO location_levels(depth,name) VALUES(1,'Zone'),(2,'Aisle') ON CONFLICT DO NOTHING"
+    )
+    await database.execute(
+        """INSERT INTO locations(location_id,parent_id,name,depth) VALUES
+             ('T-HALL',NULL,'Test hall',1),
+             ('T-AISLE','T-HALL','Test aisle',2),
+             ('T-END','T-HALL','Test endcap',2)
+           ON CONFLICT DO NOTHING"""
+    )
+    await database.execute(
+        """INSERT INTO location_slots(slot_code,location_id) VALUES('T-01','T-AISLE'),('T-02','T-END')
+           ON CONFLICT DO NOTHING"""
+    )
+    sent = []
+
+    async def publish(topic, payload, **kwargs):
+        sent.append(topic)
+        return True
+
+    monkeypatch.setattr(bus, "publish", publish)
+    user = auth.CurrentUser("tester", "Test Manager", "manager", "tester@example.com")
+
+    # A new LCD label takes the next free id, and a second label on the same
+    # product is no longer refused.
+    new = await labels.register_label(labels.RegisterLabel(kind="lcd"), user)
+    assert new["label_id"].startswith("SHLF-") and new["label_id"] != "SHLF-001"
+    await labels.pair("SHLF-001", labels.PairBody(product_id="SKU-001", slot_code="T-01"), user)
+    await labels.pair(new["label_id"], labels.PairBody(product_id="SKU-001", slot_code="T-02"), user)
+
+    row = await database.fetchrow(
+        "SELECT label_count, placed_count, label_ids, location_paths FROM shelfiq_products WHERE product_id='SKU-001'"
+    )
+    assert (row["label_count"], row["placed_count"]) == (2, 2)
+    assert sorted(row["label_ids"]) == sorted(["SHLF-001", new["label_id"]])
+    assert sorted(row["location_paths"]) == ["Test hall › Test aisle", "Test hall › Test endcap"]
+    assert await database.fetchval("SELECT count(*) FROM shelfiq_products WHERE product_id='SKU-001'") == 1
+
+    detail = await products.get_product("SKU-001", user)
+    assert [l["label_id"] for l in detail["labels"]] == sorted(["SHLF-001", new["label_id"]])
+
+    # The Locations tree counts it in each bay, and once for the hall.
+    from app.routers import locations
+    tree = (await locations.list_locations(user))["tree"]
+    hall = next(n for n in tree if n["location_id"] == "T-HALL")
+    assert hall["descendant_products"] == 1 and "_products" not in hall
+    assert {c["location_id"]: c["product_count"] for c in hall["children"]} == {"T-AISLE": 1, "T-END": 1}
+
+    # Filtering on the hall finds it once; it is not "unassigned".
+    for location, expected in (("T-HALL", ["SKU-001"]), ("T-END", ["SKU-001"]), ("unassigned", [])):
+        where, params = products._where(None, [], [], [], "all", location)
+        found = [r["product_id"] for r in await database.fetch(
+            f"SELECT product_id FROM shelfiq_products WHERE {where}", *params)]
+        assert found == expected, location
+
+    # One price, one push per label; the activity row is pending until both confirm.
+    result = await gate.publish_price(
+        product_id="SKU-001", price=Decimal("10.90"), reason_tag="", approval="manager",
+        approved_by="tester", decision_id=None, agent_version=None,
+    )
+    assert len(result["label_push_ids"]) == 2
+    activity = "SELECT shelf_result, label_count FROM shelfiq_activity WHERE id=$1"
+    row = await database.fetchrow(activity, result["history_id"])
+    assert (row["shelf_result"], row["label_count"]) == ("pending", 2)
+    await database.execute("UPDATE label_pushes SET result='confirmed' WHERE id=$1", result["label_push_ids"][0])
+    assert (await database.fetchrow(activity, result["history_id"]))["shelf_result"] == "pending"
+    await database.execute("UPDATE label_pushes SET result='confirmed' WHERE id=$1", result["label_push_ids"][1])
+    assert (await database.fetchrow(activity, result["history_id"]))["shelf_result"] == "confirmed"
+
+    # A suggestion is listed once, with how many labels its price would reach.
+    await submit(proposal())
+    queue = await database.fetch("SELECT label_count FROM shelfiq_review_queue WHERE product_id='SKU-001'")
+    assert [r["label_count"] for r in queue] == [2]
+
+    # Unlinking one label leaves the other.
+    await labels.pair(new["label_id"], labels.PairBody(product_id=None), user)
+    assert await database.fetchval(
+        "SELECT label_ids FROM shelfiq_products WHERE product_id='SKU-001'") == ["SHLF-001"]

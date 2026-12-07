@@ -105,21 +105,39 @@ _FROM = """
 
 
 class RegisterLabel(BaseModel):
-    label_id: str = Field(pattern=r"^SHLF-[0-9]{3,}$")
+    # Omitted: the next free id. An LCD board is then told this id in .env
+    # (LABEL_DISPLAYS), so it reports as this label.
+    label_id: str | None = Field(default=None, pattern=r"^SHLF-[0-9]{3,}$")
     kind: Literal['lcd','eink'] = 'lcd'
 
 
 @router.post('',status_code=201)
 async def register_label(body:RegisterLabel,user:Annotated[auth.CurrentUser,Depends(auth.require_editor)]):
-    if await db.fetchval('SELECT 1 FROM shelf_labels WHERE label_id=$1',body.label_id):
-        raise HTTPException(409,'This label is already registered.')
-    try:
-        await db.execute('INSERT INTO shelf_labels(label_id,kind) VALUES($1,$2)',body.label_id,body.kind)
-    except Exception as exc:
-        if db.unique_constraint(exc):raise HTTPException(409,'This label is already registered.') from exc
-        raise
-    bus.emit('labels',changed=[body.label_id])
-    return {'label_id':body.label_id,'kind':body.kind,'status':'unassigned'}
+    if body.label_id:
+        if await db.fetchval('SELECT 1 FROM shelf_labels WHERE label_id=$1',body.label_id):
+            raise HTTPException(409,'This label is already registered.')
+        try:
+            await db.execute('INSERT INTO shelf_labels(label_id,kind) VALUES($1,$2)',body.label_id,body.kind)
+        except Exception as exc:
+            if db.unique_constraint(exc):raise HTTPException(409,'This label is already registered.') from exc
+            raise
+        label_id = body.label_id
+    else:
+        for _attempt in range(3):
+            label_id = await _next_label_id()
+            try:
+                await db.execute('INSERT INTO shelf_labels(label_id,kind) VALUES($1,$2)',label_id,body.kind)
+                break
+            except Exception as exc:  # noqa: BLE001
+                # Two people adding at once took the same number: try the next.
+                if db.unique_constraint(exc) != 'shelf_labels_pkey':
+                    raise
+        else:
+            raise HTTPException(409,'Could not pick a label ID. Try again.')
+    bus.emit('labels',changed=[label_id])
+    if body.kind == 'lcd':
+        await gate.publish_display_map()   # a board wired for this label shows "Not linked"
+    return {'label_id':label_id,'kind':body.kind,'status':'unassigned'}
 
 
 @router.get("")
@@ -374,6 +392,9 @@ async def adopt(
             raise
     else:
         await gate.publish_label_config(label_id)
+        if not created:
+            # An LCD label taken over by a tag is e-ink now: off the LCD map.
+            await gate.publish_display_map()
 
     await db.execute("DELETE FROM label_discoveries WHERE device_id = $1", device)
     bus.emit("labels", changed=[label_id], action="adopted")
@@ -417,15 +438,12 @@ async def get_label(
                   (SELECT price FROM price_history ph WHERE ph.product_id = l.product_id
                     ORDER BY ts DESC LIMIT 1) AS current_price,
                   loc.name AS location_name,
-                  lp.path AS location_path,
-                  p.location_id AS product_location_id,
-                  plp.path AS product_location_path
+                  lp.path AS location_path
              FROM shelf_labels l
              LEFT JOIN products p ON p.product_id = l.product_id
              LEFT JOIN location_slots s ON s.slot_code = l.slot_code
              LEFT JOIN locations loc ON loc.location_id = s.location_id
              LEFT JOIN shelfiq_location_paths lp ON lp.location_id = s.location_id
-             LEFT JOIN shelfiq_location_paths plp ON plp.location_id = p.location_id
             WHERE l.label_id = $1""",
         label_id,
     )
@@ -491,7 +509,6 @@ def _slot_clash_error(constraint: str | None) -> HTTPException:
     """Backstop for a race the pre-checks cannot see."""
     which = {
         "shelf_labels_slot_idx": "That position",
-        "shelf_labels_product_idx": "That product",
     }.get(constraint, "That value")
     return HTTPException(
         status.HTTP_409_CONFLICT,
@@ -506,6 +523,10 @@ async def pair(
     user: Annotated[auth.CurrentUser, Depends(auth.require_editor)],
 ) -> dict:
     """Pair a label to a product, or unpair it by sending `product_id: null`.
+
+    A product may have several labels (one per place it is sold from, or an
+    e-ink tag beside an LCD), so pairing never takes a label from another
+    product: pairing a label that shows another product moves just that label.
 
     **A label's position and its pairing are separate facts.** Omitting
     `slot_code` leaves the position alone — a label being unpaired from a
@@ -522,20 +543,6 @@ async def pair(
 
     # pydantic distinguishes a field that was absent from one explicitly null.
     touch_slot = "slot_code" in body.model_fields_set
-
-    if body.product_id:
-        taken = await db.fetchval(
-            """SELECT label_id FROM shelf_labels
-                WHERE product_id = $1 AND label_id <> $2""",
-            body.product_id,
-            label_id,
-        )
-        if taken:
-            raise HTTPException(
-                status.HTTP_409_CONFLICT,
-                f"{body.product_id} is already paired to {taken}. "
-                "Unpair that label first.",
-            )
 
     if touch_slot and body.slot_code:
         exists = await db.fetchval(
@@ -590,6 +597,10 @@ async def pair(
     bus.emit("labels", changed=[label_id], action="paired")
     # A label with a tag behind it learns its new product (and name) now.
     await gate.publish_label_config(label_id)
+    # A Wi-Fi LCD learns it from the display map. Sent before the price below,
+    # so the board already shows this product when the price arrives and can
+    # confirm it.
+    await gate.publish_display_map()
 
     # Pushing the current price right after pairing, so a freshly paired label
     # does not sit showing whatever it had in flash.
@@ -611,45 +622,7 @@ async def pair(
                 agent_version=None,
             )
 
-    detail = await get_label(label_id, user)
-    warning = await _placement_warning(label_id)
-    if warning:
-        detail["warning"] = warning
-    return detail
-
-
-async def _placement_warning(label_id: str) -> str | None:
-    """A label hanging somewhere other than where its product lives.
-
-    Not refused: the layout and the shelf can legitimately disagree for a while
-    (a promotion end-cap, a product mid-move). But it is almost always a slip,
-    so the console says so at the moment it happens.
-    """
-    row = await db.fetchrow(
-        """SELECT l.slot_code, p.name AS product_name, p.location_id AS home,
-                  s.location_id AS hung, hp.path AS home_path
-             FROM shelf_labels l
-             JOIN products p ON p.product_id = l.product_id
-             JOIN location_slots s ON s.slot_code = l.slot_code
-             LEFT JOIN shelfiq_location_paths hp ON hp.location_id = p.location_id
-            WHERE l.label_id = $1""",
-        label_id,
-    )
-    if row is None or row["home"] is None:
-        return None
-    inside = await db.fetchval(
-        _DESCENDANTS.format(param="$1")
-        + "SELECT EXISTS (SELECT 1 FROM sub WHERE location_id = $2)",
-        row["home"],
-        row["hung"],
-    )
-    if inside:
-        return None
-    return (
-        f"Position {row['slot_code']} is outside where {row['product_name']} "
-        f"lives ({row['home_path']}). Paired anyway — move the product or the "
-        "label if that is not intended."
-    )
+    return await get_label(label_id, user)
 
 
 class ResendBody(BaseModel):
@@ -668,6 +641,7 @@ async def resend(
     did reach a shelf.
     """
     sent, skipped = [], []
+    published: set[str] = set()   # one publish reaches every label of a product
     for label_id in body.label_ids:
         row = await db.fetchrow(
             """SELECT l.product_id, h.price, h.reason_tag, h.decision_id,
@@ -684,6 +658,10 @@ async def resend(
         if row is None or row["product_id"] is None or row["price"] is None:
             skipped.append({"label_id": label_id, "reason": "No paired product with a price."})
             continue
+        if row["product_id"] in published:
+            sent.append(label_id)
+            continue
+        published.add(row["product_id"])
         await gate.publish_price(
             product_id=row["product_id"],
             price=row["price"],

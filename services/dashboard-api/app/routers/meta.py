@@ -39,8 +39,11 @@ async def meta(
              (SELECT count(*) FROM shelf_labels WHERE status = 'offline')  AS labels_offline,
              (SELECT count(*) FROM products
                WHERE archived_at IS NULL AND stock_on_hand = 0)            AS out_of_stock,
-             (SELECT count(*) FROM products
-               WHERE archived_at IS NULL AND location_id IS NULL)          AS unassigned_products,
+             -- Not on a shelf: no label of it hangs in a position (migration 019).
+             (SELECT count(*) FROM products p
+               WHERE archived_at IS NULL AND NOT EXISTS (
+                     SELECT 1 FROM shelf_labels l
+                      WHERE l.product_id = p.product_id AND l.slot_code IS NOT NULL)) AS unassigned_products,
              (SELECT count(*) FROM products WHERE archived_at IS NULL)     AS products,
              (SELECT count(*) FROM locations)                               AS locations,
              (SELECT count(*) FROM commerce_decisions WHERE status = 'pending'

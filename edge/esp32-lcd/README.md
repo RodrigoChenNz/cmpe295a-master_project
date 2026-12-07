@@ -40,11 +40,13 @@ reason after the price (`$3.49 Manager se`), the same rule the console preview
 uses. A display without a `name` keeps the layout above. The layout has not yet
 been checked on the real board.
 
-### Changing products without re-flashing (optional)
+### Following the console (display map)
 
-With `DYNAMIC_MAP = True` in `config.py` the board also subscribes to
-`retail/config/display_map`. A retained message there sets the product and the
-line-1 name of each LCD:
+`python tools/dev.py label` writes `DYNAMIC_MAP = True`, so the board also subscribes
+to `retail/config/display_map`. Linking an LCD label to a product in the console
+(Shelf labels → the label → link) moves that LCD to the product within a second,
+with no re-flashing. A retained message there sets the product and the line-1 name
+of each LCD:
 
 ```json
 {"displays": [{"sku": "SKU-001", "name": "MILK ORGANIC 1L"},
@@ -64,11 +66,18 @@ line-1 name of each LCD:
 - The latest valid map is saved in flash and used after a power cut. A malformed
   map is ignored and the screens do not change. A `sku` can be at most 15
   characters (flash key limit).
-- From a computer with `mosquitto_pub`:
+- `"sku": null` means the console has that label linked to nothing (unlinked, or
+  its product archived). The display shows `Not linked` and its label id, and sends
+  no heartbeats until it is linked again.
+- From a computer with `mosquitto_pub`, for testing:
   `mosquitto_pub -h BROKER -r -q 1 -t retail/config/display_map -m '{"displays":[{"sku":"SKU-001","name":"MILK ORGANIC 1L"}]}'`
-- The console does not publish this topic yet. It is not one of the contract topics,
-  so the team has to agree the message, and where the console sends it, before it
-  does. Until then it is sent by hand.
+- The console publishes it (`gate.publish_display_map` in dashboard-api) with every
+  LCD label in the store, each with its `label`: when an LCD label is linked,
+  unlinked or registered, when its product is renamed or archived, after a demo
+  reset, and each time the API connects to the broker. Like the e-ink label configs
+  it is not a contract topic: only the console and the boards read it.
+- `DISPLAYS` in `config.py` (from `LABEL_DISPLAYS` in `.env`) still sets the wiring
+  and each display's label id, and the product shown until the first map arrives.
 
 ## Hardware
 
@@ -199,8 +208,8 @@ hardware and written down here yet.
   Which product each display shows can change at run time (display map above), but
   the wiring cannot.
 - **The display map is not authenticated.** Anyone who can reach the broker can
-  publish it, as with prices (the broker allows anonymous clients). It is off unless
-  `DYNAMIC_MAP = True`.
+  publish it, as with prices (the broker allows anonymous clients). Set
+  `DYNAMIC_MAP = False` in `config.py` to ignore it.
 - **Confirmations use the existing shelf contract.** The board publishes the
   ShelfObservation shape from `contracts/shelf.schema.json` (the one the emulator
   uses), so no contract changed.

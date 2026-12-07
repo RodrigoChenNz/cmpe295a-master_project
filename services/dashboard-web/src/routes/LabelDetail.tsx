@@ -141,13 +141,11 @@ export function LabelDetail() {
 
   const reassign = () =>
     act('reassign', async () => {
-      const result = await api.pairLabel(label.label_id, {
+      await api.pairLabel(label.label_id, {
         product_id: reassignTo || label.product_id || null,
         slot_code: slot || null,
       });
       toast(`${label.label_id} updated and the current price re-published.`);
-      // Not an error — the pairing went through — but almost always a slip.
-      if (result.warning) toast(result.warning, 'bad');
       setReassignTo('');
       setSlotDraft(null);
       res.reload();
@@ -342,7 +340,8 @@ export function LabelDetail() {
             <h2 className={s.cardTitle}>Reassign this label</h2>
             <p className={s.reassignNote}>
               The label is redrawn with the new product&rsquo;s display name and
-              its current price, and that price is published again.
+              its current price, and that price is published again. A product
+              can have several labels, so its other labels are not touched.
             </p>
 
             <label className={s.fieldLabel} htmlFor="reassign-product">
@@ -363,7 +362,7 @@ export function LabelDetail() {
                 .map((p) => (
                   <option key={p.product_id} value={p.product_id}>
                     {p.name}
-                    {p.label_id ? ` (on ${p.label_id})` : ''}
+                    {p.label_count > 0 ? ` (${p.label_count} ${p.label_count === 1 ? 'label' : 'labels'})` : ''}
                   </option>
                 ))}
             </select>
@@ -428,9 +427,10 @@ export function LabelDetail() {
           body={
             <>
               <p>
-                {label.product_name} stops being tied to this label. Nothing is
-                sent to the device, so it keeps showing whatever it last
-                received until something else is published to it.
+                {label.product_name} stops being tied to this label, and the
+                label shows that it is not linked to a product
+                {label.kind === 'lcd' ? ' (“Not linked”)' : ' (“Ready, not assigned”)'}.
+                The product&rsquo;s other labels are not touched.
               </p>
               <p>
                 It stays at position <strong>{label.slot_code ?? '—'}</strong> —

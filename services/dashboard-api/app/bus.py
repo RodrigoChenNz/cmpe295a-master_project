@@ -264,6 +264,10 @@ async def _run(stop: asyncio.Event) -> None:
                         product_id=product['product_id'], min_price=float(product['min_price']), max_price=float(product['max_price']),
                         auto_approve_pct=float(product['auto_approve_pct']) if product['auto_approve_pct'] is not None else None,
                         set_by=product['policy_set_by'] or 'system',ts=datetime.now(timezone.utc).isoformat()),retain=True)
+                # The Wi-Fi LCDs follow the retained display map: after a broker
+                # restart or a reseed it has to say what the database says.
+                from . import gate  # gate imports this module
+                await gate.publish_display_map()
                 async for message in client.messages:
                     if stop.is_set():
                         break

@@ -203,12 +203,6 @@ export const api = {
       product_ids: ids,
       category,
     }),
-  /** Link products to a location, or pass null to unlink them. */
-  setProductsLocation: (ids: string[], location_id: string | null) =>
-    post<{ updated: string[]; count: number }>('/api/products/bulk/location', {
-      product_ids: ids,
-      location_id,
-    }),
 
   /* ── Labels ────────────────────────────────────────────────────────── */
   labels: (p: {
@@ -226,7 +220,8 @@ export const api = {
       `/api/labels${qs(p)}`,
     ),
 
-  registerLabel: (body: { label_id: string; kind: 'lcd' | 'eink' }) => post<{label_id: string}>('/api/labels', body),
+  /** Without `label_id` the label takes the next free id. */
+  registerLabel: (body: { label_id?: string; kind: 'lcd' | 'eink' }) => post<{label_id: string}>('/api/labels', body),
   systemStatus: () => request<{
     counts: {queued: number; delivered: number; observations: number; confirmed_labels: number; emulated_labels: number; last_observation: string | null};
     broker: {connected: boolean};
@@ -242,7 +237,7 @@ export const api = {
 
   /** Omit `slot_code` to leave the position alone; send null to clear it. */
   pairLabel: (id: string, body: { product_id?: string | null; slot_code?: string | null }) =>
-    post<LabelDetail & { warning?: string }>(`/api/labels/${id}/pair`, body),
+    post<LabelDetail>(`/api/labels/${id}/pair`, body),
 
   /** Which optional extras the e-ink label shows, in order. */
   setLabelExtras: (id: string, show: string[]) =>
@@ -259,7 +254,7 @@ export const api = {
     label_id?: string;
     product_id?: string;
     slot_code?: string | null;
-  }) => post<LabelDetail & { warning?: string }>('/api/labels/adopt', body),
+  }) => post<LabelDetail>('/api/labels/adopt', body),
   removeDevice: (id: string) => post<LabelDetail>(`/api/labels/${id}/remove-device`),
   resendLabels: (ids: string[]) =>
     post<{ sent: string[]; skipped: { label_id: string; reason: string }[]; count: number }>(

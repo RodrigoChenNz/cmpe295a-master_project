@@ -1,0 +1,192 @@
+/* Link a label: the same quiet surfaces as Add labels (AddLabelsModal). */
+
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* Which kind of label: a segmented row, like the Add product preview switch. */
+.ways {
+  display: inline-flex;
+  align-self: flex-start;
+  padding: 3px;
+  gap: 2px;
+  background: var(--subtle);
+  border: 1px solid var(--divider);
+  border-radius: var(--r);
+}
+.way {
+  padding: 6px 12px;
+  font: inherit;
+  font-size: var(--fs-body);
+  font-weight: 600;
+  color: var(--ink-2);
+  background: transparent;
+  border: none;
+  border-radius: calc(var(--r) - 2px);
+  cursor: pointer;
+}
+.way:hover {
+  color: var(--ink);
+}
+.way[data-active] {
+  color: var(--ink);
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--border-card);
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  background: var(--surface);
+  border: 1px solid var(--border-card);
+  border-radius: var(--r);
+  cursor: pointer;
+  font-size: var(--fs-body);
+}
+.row:hover {
+  background: var(--row-hover);
+}
+.row[data-active] {
+  border-color: var(--ac);
+  box-shadow: inset 0 0 0 1px var(--ac);
+}
+.rowId {
+  font-family: var(--font-mono);
+  letter-spacing: 0.04em;
+  font-weight: 600;
+  flex: none;
+}
+.rowKind {
+  font-size: var(--fs-xs);
+  color: var(--ink-muted);
+  flex: none;
+}
+.rowShows {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink-2);
+}
+.free {
+  color: var(--green-text);
+  font-weight: 600;
+}
+.rowSlot {
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  color: var(--ink-muted);
+  flex: none;
+}
+
+.empty {
+  margin: 0;
+  padding: 14px 12px;
+  font-size: var(--fs-body);
+  color: var(--ink-muted);
+  background: var(--subtle);
+  border: 1px dashed var(--border-input);
+  border-radius: var(--r);
+}
+
+.warn {
+  margin: 0;
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+  color: var(--amber-text);
+}
+
+.position {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.fieldLabel {
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--ink-strong);
+}
+.optional {
+  font-weight: 400;
+  color: var(--ink-muted);
+}
+.slotInput {
+  height: 38px;
+  max-width: 200px;
+  font-family: var(--font-mono);
+  letter-spacing: 0.04em;
+}
+.hint {
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--ink-muted);
+}
+
+.explain {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.steps {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--fs-body);
+  color: var(--ink-2);
+}
+
+.lead {
+  margin: 0;
+  font-size: var(--fs-body);
+  line-height: 1.55;
+  color: var(--ink-body);
+}
+.note {
+  margin: 0;
+  font-size: var(--fs-xs);
+  line-height: 1.55;
+  color: var(--ink-2);
+}
+.mono {
+  font-family: var(--font-mono);
+  letter-spacing: 0.04em;
+}
+.code {
+  margin: 0;
+  padding: 12px;
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+  white-space: pre;
+  background: var(--subtle);
+  border: 1px solid var(--divider);
+  border-radius: var(--r);
+}
+
+.error {
+  margin: 0;
+  font-size: var(--fs-xs);
+  color: var(--red);
+}
+
+@media (max-width: 560px) {
+  .row {
+    flex-wrap: wrap;
+  }
+}

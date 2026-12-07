@@ -126,6 +126,11 @@
   font-size: var(--fs-xs);
   color: var(--ink-2);
 }
+.labelMore {
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  color: var(--ink-muted);
+}
 
 .foot {
   margin: 0;

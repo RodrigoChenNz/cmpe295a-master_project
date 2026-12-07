@@ -282,6 +282,8 @@ async def _reset(user):
 
     for event in ("products", "settings", "decision", "order", "run", "inventory", "market", "price", "labels"):
         bus.emit(event, reset=True)
+    # The baseline relinks the LCDs to their products: tell the boards.
+    await gate.publish_display_map()
     return {
         "reset_at": started.isoformat(),
         "products": restored,

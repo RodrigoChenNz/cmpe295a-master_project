@@ -70,7 +70,9 @@ def render(env: dict, *, target: str) -> str:
         *[f"    {json.dumps(d)}," for d in displays],
         "]",
         "SHOW_REASON = True",
-        "DYNAMIC_MAP = False",
+        "# Follow the console: which product each label shows comes from the retained",
+        "# retail/config/display_map; DISPLAYS above is only the start before the first map.",
+        "DYNAMIC_MAP = True",
         "",
     ]
     return "\n".join(lines)

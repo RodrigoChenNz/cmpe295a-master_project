@@ -81,17 +81,22 @@ def _where(
             parts.append("last_change_dir = 'down'")
         clauses.append("(" + " OR ".join(parts) + ")")
 
+    # A product is wherever its labels hang (migration 019): "unassigned" is a
+    # product with no label on a shelf position.
     if location == "unassigned":
-        clauses.append("location_id IS NULL")
+        clauses.append("placed_count = 0")
     elif location:
         # A location means everything underneath it too: filtering on a zone
-        # shows the products in every aisle and bay inside it.
+        # shows the products with a label in any aisle and bay inside it.
         add(
-            "location_id IN (WITH RECURSIVE sub AS ("
+            "EXISTS (SELECT 1 FROM shelf_labels sl"
+            " JOIN location_slots ls ON ls.slot_code = sl.slot_code"
+            " WHERE sl.product_id = shelfiq_products.product_id"
+            " AND ls.location_id IN (WITH RECURSIVE sub AS ("
             " SELECT location_id FROM locations WHERE location_id = {0}"
             " UNION ALL SELECT l.location_id FROM locations l"
             " JOIN sub ON l.parent_id = sub.location_id)"
-            " SELECT location_id FROM sub)",
+            " SELECT location_id FROM sub))",
             location,
         )
 
@@ -113,7 +118,7 @@ async def list_products(
     stock: Annotated[list[StockHealth], Query()] = [],
     review: Annotated[list[PriceReview], Query()] = [],
     view: SavedView = "all",
-    # A location id (its whole subtree), or "unassigned".
+    # A location id (its whole subtree), or "unassigned": where its labels hang.
     location: str | None = None,
     sort: str = "name",
     dir: Literal["asc", "desc"] = "asc",
@@ -185,7 +190,7 @@ async def facets(
               count(*) FILTER (WHERE last_change_dir = 'up')         AS price_up,
               count(*) FILTER (WHERE last_change_dir = 'down')       AS price_down,
               count(*) FILTER (WHERE stock_health IN ('low','out'))  AS low_stock,
-              count(*) FILTER (WHERE location_id IS NULL)            AS unassigned
+              count(*) FILTER (WHERE placed_count = 0)               AS unassigned
              FROM shelfiq_products WHERE {where}""",
         *params,
     )
@@ -240,14 +245,20 @@ async def get_product(
             ORDER BY ts DESC LIMIT 20""",
         product_id,
     )
-    label = None
-    if product["label_id"]:
-        label = await db.fetchrow(
-            """SELECT label_id, kind, status, slot_code, last_seen_at, rssi_dbm,
-                      battery_pct, firmware, show_extras
-                 FROM shelf_labels WHERE label_id = $1""",
-            product["label_id"],
-        )
+    # Every label showing this product, each with where it hangs and what its
+    # glass last reported, for the Labels section and its previews.
+    labels = await db.fetch(
+        """SELECT l.label_id, l.kind, l.status, l.slot_code, l.last_seen_at,
+                  l.rssi_dbm, l.battery_pct, l.firmware, l.show_extras, l.device_id,
+                  l.paired_at, l.emulated, l.rendered_line1, l.rendered_line2,
+                  l.rendered_at, lp.path AS location_path
+             FROM shelf_labels l
+             LEFT JOIN location_slots s ON s.slot_code = l.slot_code
+             LEFT JOIN shelfiq_location_paths lp ON lp.location_id = s.location_id
+            WHERE l.product_id = $1
+            ORDER BY l.label_id""",
+        product_id,
+    )
 
     # The exact strings the firmware will cut at 16 characters, computed by the
     # same function that publishes them, so the preview cannot drift from them.
@@ -262,7 +273,7 @@ async def get_product(
         "fields": serialize.row(fields) if fields else None,
         "price_history": serialize.rows(list(reversed(history))),
         "decisions": serialize.rows(decisions),
-        "label": serialize.row(label) if label else None,
+        "labels": serialize.rows(labels),
         "shelf_render": {"line1": line1, "line2": line2},
     }
 
@@ -287,11 +298,6 @@ class ProductBody(BaseModel):
     unit: str = Field(default="each", min_length=1, max_length=8)
     regular_price: Decimal | None = Field(default=None, gt=0, decimal_places=2)
     origin: str | None = Field(default=None, max_length=40)
-    # Where it lives in the store, at any level. Optional: products are usually
-    # entered first and placed afterwards. On update it changes only when the
-    # field is sent, so an edit form that does not show it cannot clear it.
-    location_id: str | None = Field(default=None, max_length=60)
-
     @field_validator("display_name")
     @classmethod
     def _upper(cls, v: str | None) -> str | None:
@@ -330,15 +336,6 @@ _SKU_PREFIX = {
 
 async def layout_configured() -> bool:
     return bool(await db.fetchval("SELECT EXISTS (SELECT 1 FROM location_levels)"))
-
-
-async def _assert_location(location_id: str | None) -> None:
-    if location_id is None:
-        return
-    if not await db.fetchval(
-        "SELECT EXISTS (SELECT 1 FROM locations WHERE location_id = $1)", location_id
-    ):
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "No such location.")
 
 
 async def _next_product_id(conn) -> str:
@@ -454,8 +451,6 @@ async def create_product(
             status.HTTP_409_CONFLICT,
             "Set up the store layout on the Locations screen before adding products.",
         )
-    await _assert_location(body.location_id)
-
     async with db.pool().acquire() as conn:
         async with conn.transaction():
             # Held across the read and the insert. The id is max+1, so two
@@ -475,15 +470,15 @@ async def create_product(
                            (product_id, name, display_name, sku, upc, brand, supplier,
                             category, unit_cost, stock_on_hand, min_price, max_price,
                             auto_approve_pct, agent_excluded, image_url,
-                            policy_set_by, policy_set_at, location_id,
+                            policy_set_by, policy_set_at,
                             unit, regular_price, origin)
                        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,
-                               now(), $17, $18, $19, $20)""",
+                               now(), $17, $18, $19)""",
                     product_id, body.name, body.display_name, sku, body.upc,
                     body.brand, body.supplier, body.category, body.unit_cost,
                     body.stock_on_hand, body.min_price, body.max_price,
                     body.auto_approve_pct, body.agent_excluded, body.image_url,
-                    user.username, body.location_id,
+                    user.username,
                     body.unit, body.regular_price, body.origin or None,
                 )
             except Exception as exc:  # noqa: BLE001 - re-raised unless it is a clash
@@ -551,10 +546,6 @@ async def update_product(
     if await db.fetchval("SELECT (commerce_enabled OR inventory_ledger_enabled) FROM store_settings WHERE id") and before["stock_on_hand"] != body.stock_on_hand:
         raise HTTPException(409, "Commerce inventory is managed through Inventory movements; record an adjustment there.")
 
-    move = "location_id" in body.model_fields_set
-    if move:
-        await _assert_location(body.location_id)
-
     policy_changed = (
         before["min_price"] != body.min_price
         or before["max_price"] != body.max_price
@@ -569,14 +560,13 @@ async def update_product(
                   agent_excluded = $14, image_url = $15,
                   policy_set_by = CASE WHEN $16 THEN $17 ELSE policy_set_by END,
                   policy_set_at = CASE WHEN $16 THEN now() ELSE policy_set_at END,
-                  location_id = CASE WHEN $18 THEN $19 ELSE location_id END,
-                  unit = $20, regular_price = $21, origin = $22,
+                  unit = $18, regular_price = $19, origin = $20,
                   updated_at = now()
             WHERE product_id = $1""",
         product_id, body.name, body.display_name, body.sku, body.upc, body.brand,
         body.supplier, body.category, body.unit_cost, body.stock_on_hand,
         body.min_price, body.max_price, body.auto_approve_pct, body.agent_excluded,
-        body.image_url, policy_changed, user.username, move, body.location_id,
+        body.image_url, policy_changed, user.username,
         # Kept when not sent, so an edit form that does not show them cannot clear them.
         body.unit if "unit" in body.model_fields_set else before["unit"],
         body.regular_price if "regular_price" in body.model_fields_set else before["regular_price"],
@@ -681,13 +671,16 @@ async def bulk_archive(
     if ids:
         # Unpair their labels, otherwise an archived product keeps a label
         # hostage and the label reads as paired to something invisible.
-        await db.execute(
+        unpaired = await db.fetch(
             """UPDATE shelf_labels
                   SET product_id = NULL, slot_code = slot_code,
                       status = 'unassigned', paired_at = NULL
-                WHERE product_id = ANY($1)""",
+                WHERE product_id = ANY($1)
+            RETURNING label_id""",
             ids,
         )
+        for row in unpaired:
+            await gate.publish_label_config(row["label_id"])
         await db.execute(
             """UPDATE proposals SET status = 'superseded', decided_at = now(),
                                     decided_by = $2
@@ -696,6 +689,7 @@ async def bulk_archive(
             user.username,
         )
         bus.emit("products", changed=ids, action="archived")
+        await gate.publish_display_map()   # an LCD on an archived product shows "Not linked"
 
     return {"archived": ids, "count": len(ids)}
 
@@ -721,29 +715,3 @@ async def bulk_category(
     bus.emit("products", changed=ids, action="recategorised")
     return {"updated": ids, "count": len(ids)}
 
-
-class BulkLocationBody(BaseModel):
-    product_ids: list[str] = Field(min_length=1, max_length=500)
-    # None takes them out of any location.
-    location_id: str | None = Field(default=None, max_length=60)
-
-
-@router.post("/bulk/location")
-async def bulk_location(
-    body: BulkLocationBody,
-    _user: Annotated[auth.CurrentUser, Depends(auth.require_editor)],
-) -> dict:
-    """Place many products at once — how a catalogue entered first gets linked
-    to the layout afterwards."""
-    await _assert_location(body.location_id)
-    rows = await db.fetch(
-        """UPDATE products SET location_id = $2, updated_at = now()
-            WHERE product_id = ANY($1) AND archived_at IS NULL
-        RETURNING product_id""",
-        body.product_ids,
-        body.location_id,
-    )
-    ids = [r["product_id"] for r in rows]
-    bus.emit("products", changed=ids, action="located")
-    bus.emit("locations", action="products")
-    return {"updated": ids, "count": len(ids)}

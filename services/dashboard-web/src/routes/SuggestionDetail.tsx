@@ -238,15 +238,18 @@ export function SuggestionDetail() {
                 ? 'Always ask'
                 : `${sug.auto_approve_pct}% moves`}
             </Fact>
-            <Fact label="Shelf label">
+            <Fact label={sug.label_count > 1 ? 'Shelf labels' : 'Shelf label'}>
               {sug.label_id ? (
                 <span className={s.labelFact}>
                   <span className={s.mono}>{sug.label_id}</span>
                   {sug.slot_code && <span className={s.mono}>· {sug.slot_code}</span>}
+                  {sug.label_count > 1 && (
+                    <span className={s.noLabel}>+{sug.label_count - 1} more</span>
+                  )}
                   <StatusTag status={sug.label_status ?? 'unassigned'} />
                 </span>
               ) : (
-                <span className={s.noLabel}>No label paired — nothing to update</span>
+                <span className={s.noLabel}>No label linked — nothing to update</span>
               )}
             </Fact>
           </dl>
