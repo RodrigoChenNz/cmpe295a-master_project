@@ -66,7 +66,7 @@ async def list_suggestions(
 
     rows = await db.fetch(
         f"""SELECT * FROM shelfiq_review_queue WHERE {where}
-             ORDER BY expires_at ASC
+             ORDER BY ts ASC
              LIMIT {page_size} OFFSET {(page_no - 1) * page_size}""",
         *params,
     )

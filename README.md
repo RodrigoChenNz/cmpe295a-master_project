@@ -2,10 +2,13 @@
 
 SJSU CMPE 295A/295B master's project. Advisor: Prof. Vidyacharan Bhaskar.
 
-An RL agent **recommends** retail prices in real time, each recommendation carrying a
-SHAP-based explanation. A store manager approves, overrides or rejects it — or delegates the
-small ones to a standing policy. The approved price lands in two places: the manager's
-dashboard, and the 16x2 LCD at the shelf edge.
+**ShelfIQ** is a store platform run by an agent and governed by its owner. A rule-based
+pricing agent **recommends** retail prices, each recommendation carrying an additive
+explanation that is exact by construction (season, competitor prices, demand, stock,
+owner limits, rounding). A store manager approves, overrides or rejects it — or delegates
+the small ones to a standing policy. The approved price lands in three places: the
+manager's console, the shelf label at the edge (16x2 LCD or e-ink), and the online store,
+where outside shopping agents can search, haggle for bulk prices and check out.
 
 **The agent never sets a price.** Nothing reaches a shelf that a human did not approve or
 explicitly delegate, and every one of those decisions is logged with a name against it. That
@@ -14,19 +17,39 @@ is what makes the explanation load-bearing rather than decorative: the manager r
 
 **Team:** Het Bhalala · Rodrigo Chen · Parth Gala · Aruna Samhitha Mutyala
 
-## Complete software implementation
+## What the demo shows
 
-Run `make software` for the simulator → forecast → pricing and exact Shapley explanation → approval → durable MQTT delivery → confirmed display emulator loop. Setup, training, evaluation, TLS, recovery, and limitations are documented in [the software guide](docs/SOFTWARE.md).
+One command brings up the whole store on a laptop (`python tools/dev.py up`, or `make software`):
 
-The implementation lives in `retail/`; the existing dashboard and API integrate it through shared schemas. DQN and DDPG train against a seeded Gymnasium environment. Forecast experiments compare mean, seasonal, Prophet and LSTM on chronological held-out data. The default live policy and forecast are explicitly rule-based and seasonal; trained checkpoints can be selected through configuration.
+- **A storefront and a nightly store agent.** The agent researches the market (two mock
+  competitor stores, MegaMart and QuickShop, price our catalogue every day), syncs forecasts,
+  proposes prices with an explanation per factor, suggests reorders and listings, and closes
+  the books. Everything lands in one decisions inbox for the owner to approve, amend or reject.
+- **Outside agents can shop.** `agents/shopper` is a Claude agent that discovers the store,
+  compares prices with the competitors, haggles for a bulk price, pays from a demo wallet and
+  asks the store why a price is what it is. Any visitor can run it from a terminal.
+- **Impact, live.** Margin gained, procurement protected and value passed to customers from
+  the agent's approved decisions; a sales counter and inbox alerts in the header.
+- **Production tenets on a laptop.** A durable outbox for prices, a shared read cache, a keyed
+  worker pool for shelf messages, Prometheus metrics with a Grafana dashboard, and a load-test
+  button. `POST /api/demo/reset` puts the store back to its baseline between visitors.
 
-Software tests use a separate PostgreSQL database and real Mosquitto broker. Physical firmware and real-store validation remain separate work. Synthetic churn risk is a proxy, not a model fitted to customer records.
+The booth runbook is [docs/DEMO.md](docs/DEMO.md), the hosted deployment is
+[docs/CLOUD.md](docs/CLOUD.md). The software guide
+([docs/SOFTWARE.md](docs/SOFTWARE.md)) covers the pipeline, TLS, recovery and limitations;
+[docs/COMMERCE.md](docs/COMMERCE.md) covers the store, the agent and the UCP binding.
+
+The pipeline lives in `retail/`: simulator → seasonal forecast → rule-based pricing with an
+exact additive explanation → owner approval → durable MQTT delivery → confirmed display.
+Forecast experiments compare mean, seasonal, Prophet and LSTM on chronological held-out data
+(`make forecast`). Software tests use a separate PostgreSQL database and a real Mosquitto
+broker. Physical firmware and real-store validation remain separate work.
 
 ## Architecture
 
 ```
 L5  Manager Dashboard    React + FastAPI + Postgres        Rodrigo
-L4  AI Backend           RL pricing agent · SHAP · forecaster   Parth, Aruna
+L4  AI Backend           rule-based pricing agent · exact explanations · forecaster   Parth, Aruna
 L3  Message Bus          Mosquitto (MQTT v5)               shared
 L2  Edge Gateway         MSP432 LaunchPad · ESP32          Het
 L1  Physical Display     16x2 LCD · Heltec E213 e-ink      Het
@@ -38,13 +61,31 @@ shapes live in [`contracts/`](contracts/) and are the real interface between the
 
 ## Quick start
 
-Host prerequisites: Docker Desktop, Node 20+, and `uv` (which supplies Python 3.11 itself):
+Host prerequisites: Docker Desktop and Python 3.11+ (for the helper scripts and the shopper
+agent). `make` is optional: `python tools/dev.py` runs the same commands on Windows.
+
+**The complete store on a teammate's laptop**, from a clean clone:
 
 ```bash
-brew install uv && uv python install 3.11
+python -m venv .venv && .venv/Scripts/pip install -r requirements-api.txt -r agents/shopper/requirements.txt   # Windows
+python3 -m venv .venv && .venv/bin/pip install -r requirements-api.txt -r agents/shopper/requirements.txt      # macOS / Linux
+python tools/dev.py up              # creates .env from .env.example, builds and starts everything
+python tools/dev.py reset --run     # baseline catalogue, then one nightly run so the inbox has suggestions
+python tools/dev.py shopper         # the Claude shopper agent in its own container, once ANTHROPIC_API_KEY is in .env
 ```
 
-Then, from a clean clone:
+Everything runs in Docker: PostgreSQL, Mosquitto, Redis, the API, the console, the four
+pipeline workers, the mock competitors, the shopper, and (with `--observe`) Prometheus and
+Grafana. The `tools/*.py` scripts are thin wrappers that call the API from the host.
+
+Then open <http://localhost:5173> and sign in with the account in `.env` (default
+`admin@admin.com` / `admin`). `python tools/dev.py up --observe` adds Grafana at
+<http://localhost:3000>; `--lan` exposes the store on the booth Wi-Fi (set `LAN_HOST`).
+
+**Hosted on Azure**, for buyers' agents anywhere: `tools/cloud/azure.sh create` then
+`deploy` puts the same stack on one VM behind Caddy with HTTPS; see [docs/CLOUD.md](docs/CLOUD.md).
+
+**The pricing pipeline alone**, with `make`:
 
 ```bash
 make up          # the real system, on an empty database — nothing fake
@@ -91,21 +132,26 @@ something, fix the compose file rather than writing it down.
 
 ```
 contracts/     ★ MQTT payload schemas — changing these needs all four approvals
-infra/           docker-compose, mosquitto config, postgres schema
 services/
   dashboard-api/ ✔ FastAPI · the decision gate · MQTT↔WS         Rodrigo
   dashboard-web/ ✔ React 19 · Vite · TypeScript · the console    Rodrigo
-  pricing-agent/   DQN / DDPG + exact price Shapley                  Parth
-  forecaster/      seasonal runtime; Prophet/LSTM evaluation              Aruna
-  simulator/       seeded store + Gymnasium environment       Parth
+  competitors/     mock competitor stores (MegaMart, QuickShop) for the agent and the market step
+retail/          the pipeline workers: simulator, seasonal forecaster, rule-based pricing, device emulator
+agents/
+  shopper/         Claude shopping agent that buys from the store over the public API (Dockerfile included)
+infra/
+  compose/         docker-compose.yml + software / lan / observability overlays
+  demo/            baseline.json (the catalogue the reset restores) and images/ (a picture per SKU)
+  postgres/        numbered migrations and the seed
+  observability/   Prometheus scrape config and the Grafana dashboard
 edge/
   msp432/          firmware · 16x2 LCD driver                    Het
   gateway/         MQTT ↔ serial link (design not settled)       Het
                    note: the e-ink label is a Heltec Vision Master
                    E213 on ESP32, a different part and toolchain
-tools/           fake publisher, MQTT tap, validators, smoke test
+tools/           dev.py runner, demo reset, fake publisher, validators, smoke and readiness checks, bench
 notebooks/       EDA, training runs, model comparison
-docs/            workbook, meeting notes, agent prompts
+docs/            DEMO.md runbook, software and commerce guides, design spec, meeting notes, evidence
 design_handoff_shelfiq/  ★ the console's visual source of truth
 ```
 
@@ -155,3 +201,7 @@ let them lapse.
 The feature branch includes a test storefront, unified approvals, nightly model jobs, orders and negotiation, simulated supplier procurement, inventory and accounting ledgers, and signed order notifications. See [the commerce runbook](docs/COMMERCE.md) for startup, acceptance commands and [HTTPS/UCP deployment setup](docs/DEPLOYMENT.md). Main and the shared report remain unchanged.
 
 For a free temporary public storefront and a separate signed test-platform receiver, see [PUBLIC_DEMO.md](docs/PUBLIC_DEMO.md). Exact public-network and upstream SDK results, including limitations, are in [EXTERNAL_ACCEPTANCE.md](docs/EXTERNAL_ACCEPTANCE.md).
+
+Visitors can point their own agent (Grok, ChatGPT, Claude) at the store: [CONNECT_YOUR_AGENT.md](docs/CONNECT_YOUR_AGENT.md) has the connector address, the public pages and what the owner sees.
+
+For operating the store agent and the shopper agent on camera, start with the [one-page quick-start](docs/AI_AGENT_QUICKSTART.md), then the [full operator guide](docs/AI_AGENT_VIDEO_GUIDE.md) for setup, hardware and troubleshooting.

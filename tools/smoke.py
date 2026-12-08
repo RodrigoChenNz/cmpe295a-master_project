@@ -61,7 +61,7 @@ async def main(args):
                 )
             nightly = await conn.fetchval(
                 """SELECT EXISTS(SELECT 1 FROM proposals p JOIN agent_price_jobs j USING(decision_id)
-                WHERE p.product_id=$1 AND p.status='pending' AND p.expires_at>now())""",
+                WHERE p.product_id=$1 AND p.status='pending')""",
                 row["product_id"],
             )
             daily = await conn.fetchval(

@@ -18,12 +18,12 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { api } from '../lib/api';
+import { api, mediaUrl } from '../lib/api';
 import { int, money, plural, isManagerRole } from '../lib/format';
 import { useDebounced, useResource } from '../lib/useStream';
 import { usePageChrome, useShell, useStreamEvents } from '../components/AppShell';
 import { AddProductModal } from '../components/AddProductModal';
-import { LocationPicker, flattenTree } from '../components/LocationPicker';
+import { flattenTree } from '../components/LocationPicker';
 import {
   Button, CategoryPill, EmptyState, ErrorState, Icon, MarginPill, Modal, MoreMenu,
   Pagination, SearchInput, SkeletonRows, StatusTag, StockCell,
@@ -53,7 +53,7 @@ const REVIEW_ROWS: { key: PriceReview; label: string; tone: string }[] = [
 
 export function Products() {
   const navigate = useNavigate();
-  const { user, toast, meta, reloadMeta } = useShell();
+  const { user, toast, meta } = useShell();
   const canEdit = user.role !== 'viewer';
   // Products come after the layout. `meta` is null only for a moment on load,
   // and treating that moment as "not configured" would flash a wrong notice.
@@ -73,11 +73,9 @@ export function Products() {
     () => (params.getAll('stock') as StockHealth[]) ?? [],
   );
   const [reviewSel, setReviewSel] = useState<PriceReview[]>([]);
-  // '' = anywhere, 'unassigned' = not linked to a location, else a location id
-  // (which includes everything inside it).
+  // '' = anywhere, 'unassigned' = in no location, else a location id
+  // (which includes everything inside it). A product may be in several.
   const [locSel, setLocSel] = useState<string>(() => params.get('location') ?? '');
-  const [locateOpen, setLocateOpen] = useState(false);
-  const [locateTo, setLocateTo] = useState<string | null>(null);
   const [catQ, setCatQ] = useState('');
   const [view, setView] = useState<SavedView>(
     () => (params.get('view') as SavedView) ?? 'all',
@@ -209,26 +207,6 @@ export function Products() {
     q !== '' || catSel.length > 0 || stockSel.length > 0 || reviewSel.length > 0 ||
     view !== 'all' || locSel !== '';
 
-  const doLocate = async () => {
-    setBusy(true);
-    try {
-      const result = await api.setProductsLocation(selectedVisible, locateTo);
-      const where = locateTo ? placeOptions.find((o) => o.id === locateTo)?.path : null;
-      flash(
-        where
-          ? `${result.count} linked to ${where}`
-          : `${result.count} no longer linked to a location`,
-      );
-      setLocateOpen(false);
-      reload();
-      reloadMeta();
-    } catch (err) {
-      toast(err instanceof Error ? err.message : 'Could not set the location.', 'bad');
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const doArchive = async () => {
     setBusy(true);
     try {
@@ -245,11 +223,12 @@ export function Products() {
   };
 
   const doResend = async () => {
+    // Every label of every selected product.
     const labelIds = rows
-      .filter((r) => selected.has(r.product_id) && r.label_id)
-      .map((r) => r.label_id!);
+      .filter((r) => selected.has(r.product_id))
+      .flatMap((r) => r.label_ids);
     if (labelIds.length === 0) {
-      flash('None of those have a label paired');
+      flash('None of those have a shelf label');
       return;
     }
     try {
@@ -380,7 +359,7 @@ export function Products() {
             onClick={() => { setLocSel(''); setPage(1); }}
           />
           <AllRow
-            label="Not linked yet"
+            label="Not in a location"
             count={facets.data?.unassigned ?? null}
             active={locSel === 'unassigned'}
             onClick={() => { setLocSel('unassigned'); setPage(1); }}
@@ -543,7 +522,7 @@ export function Products() {
             title="Set up the store layout first"
             body={
               isManagerRole(user.role)
-                ? 'Name your layout’s levels — for example Zone › Aisle › Bay — on the Locations screen. Products can be added as soon as that is saved, and linked to locations whenever you are ready.'
+                ? 'Name your layout’s levels — for example Zone › Aisle › Bay — on the Locations screen. Products can be added as soon as that is saved, and given shelf labels whenever you are ready.'
                 : 'A manager or super admin sets up the store’s layout first. Products can be added once that is done.'
             }
             actions={
@@ -555,7 +534,7 @@ export function Products() {
         ) : rows.length === 0 && !anyFilter ? (
           <EmptyState
             title="No products yet"
-            body="Add your catalogue first. Each product can be linked to a location now or later, from Locations or the product page."
+            body="Add your catalogue first. Then put products in their places on the Locations screen, and link shelf labels from each product’s page."
             actions={
               canEdit ? <Button onClick={() => setAddOpen(true)}>Add product</Button> : undefined
             }
@@ -598,7 +577,7 @@ export function Products() {
                     <SortTh label="Product" col="name" sort={sort} dir={dir} onSort={sortBy} />
                     <SortTh label="SKU" col="sku" sort={sort} dir={dir} onSort={sortBy} />
                     <SortTh label="Category" col="category" sort={sort} dir={dir} onSort={sortBy} />
-                    <th className={s.th}>Location</th>
+                    <th className={s.th}>Place</th>
                     <SortTh label="Price" col="price" sort={sort} dir={dir} onSort={sortBy} right />
                     <SortTh label="Margin" col="margin" sort={sort} dir={dir} onSort={sortBy} right />
                     <SortTh label="Stock" col="stock" sort={sort} dir={dir} onSort={sortBy} />
@@ -625,7 +604,7 @@ export function Products() {
                       </td>
                       <td className={s.td} onClick={() => navigate(`/products/${p.product_id}`)}>
                         <span className={s.productCell}>
-                          <Photo product={p} size={38} />
+                          <Photo product={p} size={96} />
                           <span className={s.productName}>{p.name}</span>
                           {p.pending_count > 0 && (
                             <span className={s.reviewDot} title={`${p.pending_count} waiting`} />
@@ -640,10 +619,10 @@ export function Products() {
                       </td>
                       <td
                         className={`${s.td} ${s.supplierCell}`}
-                        title={p.location_path ?? undefined}
+                        title={p.location_paths.join('\n') || undefined}
                         onClick={() => navigate(`/products/${p.product_id}`)}
                       >
-                        {p.location_path ?? <span className={s.noLabel}>Not linked</span>}
+                        {placeCell(p)}
                       </td>
                       <td className={`${s.td} ${s.priceCell}`} onClick={() => navigate(`/products/${p.product_id}`)}>
                         {money(p.current_price)}
@@ -658,10 +637,14 @@ export function Products() {
                         {p.supplier ?? '—'}
                       </td>
                       <td className={s.td} onClick={() => navigate(`/products/${p.product_id}`)}>
-                        {p.label_id ? (
-                          <StatusTag status={p.label_status ?? 'unassigned'} />
-                        ) : (
+                        {p.label_count === 0 ? (
                           <span className={s.noLabel}>No label</span>
+                        ) : (
+                          <span className={s.labelCell} title={p.label_ids.join(', ')}>
+                            {/* One status: the worst of its labels. */}
+                            <StatusTag status={p.label_status ?? 'unassigned'} />
+                            {p.label_count > 1 && <span className={s.labelCount}>×{p.label_count}</span>}
+                          </span>
                         )}
                       </td>
                       <td className={s.tdMenu}>
@@ -719,7 +702,7 @@ export function Products() {
                   onClick={() => navigate(`/products/${p.product_id}`)}
                 >
                   <span className={s.cardTop}>
-                    <Photo product={p} size={46} />
+                    <Photo product={p} size={120} />
                     <span className={s.cardHeadText}>
                       <span className={s.cardName}>{p.name}</span>
                       <span className={s.cardSku}>{p.sku ?? p.product_id}</span>
@@ -739,7 +722,7 @@ export function Products() {
                   </span>
                   <span className={s.cardRows}>
                     <CardRow label="Category" value={p.category ?? '—'} />
-                    <CardRow label="Location" value={p.location_path ?? 'Not linked'} />
+                    <CardRow label="Place" value={placesText(p)} />
                     <CardRow label="Brand" value={p.brand ?? '—'} />
                     <CardRow label="Cost" value={money(p.unit_cost)} />
                     <CardRow label="Margin" value={p.margin_pct === null ? '—' : `${Math.round(p.margin_pct)}%`} />
@@ -804,14 +787,6 @@ export function Products() {
               <button
                 type="button"
                 className={s.islandBtn}
-                disabled={!canEdit}
-                onClick={() => { setLocateTo(null); setLocateOpen(true); }}
-              >
-                <Icon.tag /> Location
-              </button>
-              <button
-                type="button"
-                className={s.islandBtn}
                 disabled={!canDelete}
                 onClick={doResend}
               >
@@ -854,37 +829,15 @@ export function Products() {
             // new product has no label to reach anyway — so say which.
             toast(
               price === null
-                ? `${id} added${detail.product.location_path ? ` to ${detail.product.location_path}` : ', not linked to a location yet'} — pair a shelf label to it next.`
+                ? `${detail.product.name} added — open it to link its shelf labels.`
                 : detail.price_published === false
                   ? `${id} added at ${money(price)} — recorded and queued, the shelf network is down.`
-                  : `${id} added at ${money(price)} — no label paired, so no shelf shows it yet.`,
+                  : `${id} added at ${money(price)} — open it to link a shelf label, so a shelf shows it.`,
               price !== null && detail.price_published === false ? 'bad' : 'ok',
             );
             reload();
           }}
         />
-      )}
-
-      {locateOpen && (
-        <Modal
-          title={`Location for ${selectedVisible.length} ${plural(selectedVisible.length, 'product')}`}
-          subtitle="Where they live in the store. Leave it empty to unlink them."
-          onClose={() => setLocateOpen(false)}
-          footer={
-            <>
-              <Button variant="secondary" onClick={() => setLocateOpen(false)}>Cancel</Button>
-              <Button busy={busy} onClick={doLocate}>
-                {locateTo ? 'Link them' : 'Unlink them'}
-              </Button>
-            </>
-          }
-        >
-          <LocationPicker
-            value={locateTo}
-            onChange={setLocateTo}
-            unassignedLabel="No location (unlink)"
-          />
-        </Modal>
       )}
 
       {confirmDelete && (
@@ -903,7 +856,7 @@ export function Products() {
           }
         >
           <p className={s.modalP}>
-            They disappear from every list and any paired shelf label is unpaired.
+            They disappear from every list and their shelf labels are unlinked.
             Pending suggestions for them are dropped.
           </p>
           <p className={s.modalP}>
@@ -917,6 +870,21 @@ export function Products() {
       )}
     </div>
   );
+}
+
+/* ── Where a product is: the places it was put on Locations ─────────── */
+
+function placesText(p: Product): string {
+  if (p.location_paths.length === 0) return 'Not in a location';
+  const more = p.location_paths.length - 1;
+  return more ? `${p.location_paths[0]} +${more}` : p.location_paths[0];
+}
+
+function placeCell(p: Product) {
+  if (p.location_paths.length === 0) {
+    return <span className={s.noLabel}>{placesText(p)}</span>;
+  }
+  return placesText(p);
 }
 
 /* ── Panel pieces ─────────────────────────────────────────────────────── */
@@ -1039,7 +1007,7 @@ function Photo({ product, size }: { product: Product; size: number }) {
     <img
       className={s.photo}
       style={style}
-      src={product.image_url}
+      src={mediaUrl(product.image_url)}
       alt=""
       loading="lazy"
       onError={() => setFailed(true)}

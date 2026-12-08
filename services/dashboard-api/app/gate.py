@@ -23,7 +23,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any
 
-from . import bus, db
+from . import bus, db, label_content
 from .db import money_num
 
 log = logging.getLogger("shelfiq.gate")
@@ -136,22 +136,26 @@ async def publish_price(
             """INSERT INTO agent_audit_log(event_type,product_id,decision_id,actor,detail,ts)
                VALUES('price_published',$1,$2,$3,$4,$5)""",
             product_id,decision_id,approved_by,{'price':money_num(price),'approval':approval,'publication_id':history_id,'delivery':'queued'},now)
-        label = await conn.fetchrow("SELECT label_id FROM shelf_labels WHERE product_id=$1", product_id)
-        push_id = None
+        # A product may hang on several labels: one push each, so each label
+        # confirms (or fails) on its own and none can vouch for another.
+        labels = await conn.fetch(
+            "SELECT label_id FROM shelf_labels WHERE product_id=$1 ORDER BY label_id", product_id)
+        push_ids = []
         display_name = (product['display_name'] or product['name'])[:16]
-        if label:
+        if labels:
             line1,line2=render_lines(display_name,price,reason_tag)
-            push_id=await conn.fetchval(
-                """INSERT INTO label_pushes(label_id,product_id,decision_id,price,line1,line2,result,published_at,publication_id)
-                   VALUES($1,$2,$3,$4,$5,$6,'pending',$7,$8) RETURNING id""",
-                label['label_id'],product_id,decision_id,price,line1,line2,now,history_id)
-            await conn.execute("UPDATE shelf_labels SET status='syncing' WHERE label_id=$1",label['label_id'])
+            for label in labels:
+                push_ids.append(await conn.fetchval(
+                    """INSERT INTO label_pushes(label_id,product_id,decision_id,price,line1,line2,result,published_at,publication_id)
+                       VALUES($1,$2,$3,$4,$5,$6,'pending',$7,$8) RETURNING id""",
+                    label['label_id'],product_id,decision_id,price,line1,line2,now,history_id))
+            await conn.execute("UPDATE shelf_labels SET status='syncing' WHERE product_id=$1",product_id)
         payload=dict(product_id=product_id,price=money_num(price),currency='USD',decision_id=str(decision_id) if decision_id else None,
                      reason_tag=reason_tag,approval=approval,approved_by=approved_by,agent_version=agent_version,
                      ts=now.isoformat().replace('+00:00','Z'),publication_id=history_id,display_name=display_name)
         validate('price',payload)
         await outbox.enqueue(conn,f'retail/price/{product_id}',payload,retained=True)
-        return dict(history_id=history_id,published=False,queued=1,label_push_id=push_id)
+        return dict(history_id=history_id,published=False,queued=1,label_push_ids=push_ids)
 
     if connection is not None:
         return await record(connection)
@@ -252,25 +256,93 @@ async def publish_label_config(label_id: str) -> bool:
     blink, only the console and the edge read it. Does nothing for a label
     with no device; `clear_label_config` is the way to take one away.
     """
+    payload = await label_config(label_id)
+    if payload is None:
+        return False
+    now = datetime.now(timezone.utc)
+    return await bus.publish(
+        f"retail/label/{label_id}/config",
+        {**payload, "ts": now.isoformat().replace("+00:00", "Z")},
+        qos=1,
+        retain=True,
+    )
+
+
+async def label_config(label_id: str) -> dict[str, Any] | None:
+    """The retained config for a label with a device, without its timestamp:
+    which device it is, its product, and what the glass shows besides the
+    price (app/label_content.py). None for a label with no device."""
     row = await db.fetchrow(
-        """SELECT l.device_id, l.product_id, p.name
+        """SELECT l.device_id, l.product_id, l.show_extras, p.name, p.unit,
+                  p.regular_price, p.upc, p.brand, p.origin, p.stock_on_hand,
+                  p.sku, p.category
              FROM shelf_labels l
              LEFT JOIN products p ON p.product_id = l.product_id
             WHERE l.label_id = $1""",
         label_id,
     )
     if row is None or row["device_id"] is None:
-        return False
+        return None
+    content = label_content.label_content(dict(row), row["show_extras"]) if row["product_id"] else {}
+    return {
+        "label_id": label_id,
+        "device_id": row["device_id"],
+        "product_id": row["product_id"],
+        "display_name": row["name"],
+        **content,
+    }
+
+
+async def republish_product_labels(product_id: str) -> None:
+    """A product's name, unit, regular price or barcode changed: its label's
+    config carries them, so it goes out again."""
+    for label_id in await db.fetch(
+        "SELECT label_id FROM shelf_labels WHERE product_id = $1 AND device_id IS NOT NULL",
+        product_id,
+    ):
+        await publish_label_config(label_id["label_id"])
+    # An LCD's line 1 is the product's name, so a rename goes out in the map too.
+    if await db.fetchval(
+        "SELECT 1 FROM shelf_labels WHERE product_id = $1 AND kind = 'lcd'", product_id
+    ):
+        await publish_display_map()
+
+
+DISPLAY_MAP_TOPIC = "retail/config/display_map"
+
+
+async def publish_display_map() -> bool:
+    """Which product each Wi-Fi LCD shows (edge/esp32-lcd, DYNAMIC_MAP = True).
+
+    An LCD has no device id for a per-label config: one board drives several
+    LCDs and subscribes to every price, then shows the products this map gives
+    its labels. Retained, so a board that reconnects relearns its products, and
+    the whole map at once, so it never depends on which update it missed.
+    `sku: null` is an LCD label linked to nothing; the board shows "Not linked".
+    **Not a contract topic**: like the label configs, only the console and the
+    edge read it, and infra/mosquitto/acl.shelf already lets labels read it.
+    """
+    rows = await db.fetch(
+        """SELECT l.label_id, l.product_id, p.display_name, p.name
+             FROM shelf_labels l
+             LEFT JOIN products p ON p.product_id = l.product_id
+            WHERE l.kind = 'lcd'
+            ORDER BY l.label_id"""
+    )
+    displays = [
+        {
+            "label": r["label_id"],
+            "sku": r["product_id"],
+            # Line 1 exactly as render_lines draws it, so the map's layout and a
+            # price's layout agree while the board waits for the next price.
+            "name": (r["display_name"] or r["name"]).upper()[:16] if r["product_id"] else None,
+        }
+        for r in rows
+    ]
     now = datetime.now(timezone.utc)
     return await bus.publish(
-        f"retail/label/{label_id}/config",
-        {
-            "label_id": label_id,
-            "device_id": row["device_id"],
-            "product_id": row["product_id"],
-            "display_name": row["name"],
-            "ts": now.isoformat().replace("+00:00", "Z"),
-        },
+        DISPLAY_MAP_TOPIC,
+        {"displays": displays, "ts": now.isoformat().replace("+00:00", "Z")},
         qos=1,
         retain=True,
     )

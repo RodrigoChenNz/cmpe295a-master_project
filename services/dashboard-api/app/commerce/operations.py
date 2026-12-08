@@ -167,6 +167,12 @@ async def order_event(oid: UUID, body: OrderEvent, request: Request, user: Edito
                 "occurred_at": datetime.now(timezone.utc).isoformat(),
                 **body.model_dump(),
             }
+            if (refund_merchandise or refund_tax) and payload.get("payment", {}).get("method") == "wallet":
+                from . import wallet
+
+                await wallet.credit(
+                    conn, row["owner_hash"], "refund", refund_merchandise + refund_tax, oid, f"Refund: {body.type}"
+                )
             if refund_merchandise or refund_tax:
                 payload.setdefault("adjustments", []).append(
                     {

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import secrets
 from datetime import date, datetime, time
 from decimal import Decimal
 from uuid import UUID, uuid4
@@ -108,7 +109,15 @@ async def once(conn, request: Request, caller, body, operation):
     return result
 
 
+# The in-process load test (commerce/demo.py) sends this header so its own
+# requests are not throttled. The value is random per process and never leaves
+# it, so nobody outside can use it.
+LOAD_TOKEN = secrets.token_hex(16)
+
+
 async def rate_limit(request: Request):
+    if request.headers.get("X-ShelfIQ-Load") == LOAD_TOKEN:
+        return
     # Network identity, never the caller-controlled UCP-Agent header.
     caller = request.client.host if request.client else "unknown"
     n = await db.fetchval(

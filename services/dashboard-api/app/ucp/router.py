@@ -50,7 +50,7 @@ def pay_schema():
                         "required": ["type", "token"],
                         "properties": {
                             "type": {"const": "test_token"},
-                            "token": {"enum": ["test_approved", "test_declined"]},
+                            "token": {"enum": ["wallet", "test_approved", "test_declined"]},
                         },
                         "additionalProperties": False,
                     },
@@ -126,7 +126,7 @@ async def schema(name: str):
 
 @router.get("/ucp/spec", response_class=HTMLResponse)
 async def spec():
-    return "<h1>ShelfIQ UCP extensions</h1><p>Version 2026-08-25. The test payment handler accepts only test_approved and test_declined tokens. No actual charges occur.</p><p>Negotiation extends checkout. POST checkout-sessions/{id}/offers with line_items [{id,quantity,unit_price:{amount,currency}}]. Poll the offer, accept a counter or withdraw. Pending offers require owner review and block completion.</p>"
+    return "<h1>ShelfIQ UCP extensions</h1><p>Version 2026-08-25. The test payment handler accepts the wallet token (debits the buyer's demo wallet, declined when short) and the test_approved/test_declined tokens. No actual charges occur.</p><p>Negotiation extends checkout. POST checkout-sessions/{id}/offers with line_items [{id,quantity,unit_price:{amount,currency}}]. Poll the offer, accept a counter or withdraw. Pending offers require owner review and block completion.</p>"
 
 
 @router.get("/policies/{name}", response_class=HTMLResponse)
@@ -495,6 +495,7 @@ async def complete(sid: UUID, body: dict, request: Request):
         raise HTTPException(422, "Only the advertised test handler can be selected.")
     credential = instrument.get("credential", {})
     if credential.get("type") != "test_token" or credential.get("token") not in (
+        "wallet",
         "test_approved",
         "test_declined",
     ):

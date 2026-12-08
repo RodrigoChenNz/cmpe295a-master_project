@@ -13,7 +13,24 @@ import type {
   SuggestionDetail, User, UserRow,
 } from './types';
 
-const BASE = (import.meta.env.VITE_API_URL ?? 'http://localhost:8000').replace(/\/$/, '');
+/** Where dashboard-api lives. 'auto' (booth mode) means the host the browser
+ *  used for the console, on VITE_API_PORT (8000): then localhost on the booth
+ *  laptop and the Wi-Fi address on a visitor's device both work, and the
+ *  session cookie stays same-site, which its SameSite=Lax attribute requires. */
+function resolveBase(): string {
+  const configured = import.meta.env.VITE_API_URL ?? 'http://localhost:8000';
+  // 'origin': the API is served on the console's own origin behind a reverse
+  // proxy (the cloud deployment: Caddy routes /api, /ws and /static to it).
+  if (configured === 'origin') return window.location.origin;
+  if (configured !== 'auto') return configured.replace(/\/$/, '');
+  const port = import.meta.env.VITE_API_PORT ?? '8000';
+  return `${window.location.protocol}//${window.location.hostname}:${port}`;
+}
+const BASE = resolveBase();
+
+/** Product pictures are stored as the path the API serves them at
+ *  (/static/products/SKU-001.svg); an <img> in the console needs the API's origin. */
+export const mediaUrl = (url: string) => (url.startsWith('/') ? BASE + url : url);
 
 /** Thrown for any non-2xx. Carries the status so callers can tell "someone
  *  else already decided this" (409) from "you are not signed in" (401) from
@@ -186,12 +203,6 @@ export const api = {
       product_ids: ids,
       category,
     }),
-  /** Link products to a location, or pass null to unlink them. */
-  setProductsLocation: (ids: string[], location_id: string | null) =>
-    post<{ updated: string[]; count: number }>('/api/products/bulk/location', {
-      product_ids: ids,
-      location_id,
-    }),
 
   /* ── Labels ────────────────────────────────────────────────────────── */
   labels: (p: {
@@ -209,7 +220,8 @@ export const api = {
       `/api/labels${qs(p)}`,
     ),
 
-  registerLabel: (body: { label_id: string; kind: 'lcd' | 'eink' }) => post<{label_id: string}>('/api/labels', body),
+  /** Without `label_id` the label takes the next free id. */
+  registerLabel: (body: { label_id?: string; kind: 'lcd' | 'eink' }) => post<{label_id: string}>('/api/labels', body),
   systemStatus: () => request<{
     counts: {queued: number; delivered: number; observations: number; confirmed_labels: number; emulated_labels: number; last_observation: string | null};
     broker: {connected: boolean};
@@ -225,7 +237,11 @@ export const api = {
 
   /** Omit `slot_code` to leave the position alone; send null to clear it. */
   pairLabel: (id: string, body: { product_id?: string | null; slot_code?: string | null }) =>
-    post<LabelDetail & { warning?: string }>(`/api/labels/${id}/pair`, body),
+    post<LabelDetail>(`/api/labels/${id}/pair`, body),
+
+  /** Which optional extras the e-ink label shows, in order. */
+  setLabelExtras: (id: string, show: string[]) =>
+    put<LabelDetail>(`/api/labels/${id}/extras`, { show }),
 
   blinkLabel: (id: string, seconds = 3) =>
     post<BlinkResult>(`/api/labels/${id}/blink`, { seconds }),
@@ -238,7 +254,7 @@ export const api = {
     label_id?: string;
     product_id?: string;
     slot_code?: string | null;
-  }) => post<LabelDetail & { warning?: string }>('/api/labels/adopt', body),
+  }) => post<LabelDetail>('/api/labels/adopt', body),
   removeDevice: (id: string) => post<LabelDetail>(`/api/labels/${id}/remove-device`),
   resendLabels: (ids: string[]) =>
     post<{ sent: string[]; skipped: { label_id: string; reason: string }[]; count: number }>(
@@ -278,6 +294,21 @@ export const api = {
     put<{ location_id: string; name: string }>(`/api/locations/${id}`, { name }),
   moveLocation: (id: string, parent_id: string | null) =>
     put<{ location_id: string }>(`/api/locations/${id}/move`, { parent_id }),
+  /** Put products in a location. Adds a place: a product may be in several. */
+  placeProducts: (location_id: string, product_ids: string[]) =>
+    post<{ added: string[]; count: number }>(`/api/locations/${location_id}/products`, {
+      product_ids,
+    }),
+  /** Move a product from one location to another in one step (an aisle to
+   *  one of its bays); its other places stay. */
+  moveProduct: (from_location_id: string, product_id: string, to_location_id: string) =>
+    post<{ moved: string; to: string }>(
+      `/api/locations/${from_location_id}/products/${product_id}/move`,
+      { to_location_id },
+    ),
+  /** Take a product out of one location; its other places stay. */
+  removeProductFromLocation: (location_id: string, product_id: string) =>
+    del<{ removed: string }>(`/api/locations/${location_id}/products/${product_id}`),
   /** The counts are echoed back from `locationImpact` and rechecked server-side,
    *  so a stale confirmation is refused rather than acted on. */
   deleteLocation: (id: string, expect: { slots: number; labels: number; products: number }) =>

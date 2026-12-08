@@ -16,20 +16,38 @@ from fastapi import FastAPI, Request
 from pydantic import ValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 
-from . import auth, bus, db, ingest, migrations, outbox
+
+class NoCacheStatic(StaticFiles):
+    """Product pictures: always revalidate. Without a Cache-Control header a
+    browser keeps a picture for a tenth of its age (heuristic caching), so a
+    regenerated tile kept showing its old self for hours. The ETag makes the
+    revalidation a 304 when nothing changed."""
+
+    def file_response(self, *args, **kwargs):
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+from . import auth, bus, cache, db, ingest, metrics, migrations, outbox
 from .config import settings
 from .ucp.router import router as ucp_router
 from .ucp.middleware import UCPMiddleware
 from .commerce import (
     admin as commerce_admin,
     agent as commerce_agent,
+    agent_access,
     catalog,
     checkout,
     decisions as commerce_decisions,
+    demo as commerce_demo,
+    impact,
     offers,
     operations,
+    public_pages,
     supplier,
+    wallet,
     webhooks,
 )
 from .routers import (
@@ -135,6 +153,7 @@ async def lifespan(app: FastAPI):
     await _check_schema()
     await _ensure_singletons()
     await auth.bootstrap_user()
+    await cache.connect()
 
     stop = asyncio.Event()
     tasks = [
@@ -147,12 +166,15 @@ async def lifespan(app: FastAPI):
     log.info("dashboard-api ready")
 
     try:
-        yield
+        async with agent_access.lifespan():  # the /mcp connector's transport
+            yield
     finally:
         stop.set()
         for t in tasks:
             t.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        await bus.ingest_pool.stop()
+        await cache.close()
         await db.disconnect()
 
 
@@ -168,6 +190,20 @@ app = FastAPI(
 )
 
 app.add_middleware(UCPMiddleware)
+# Outside shopping agents: the MCP connector at /mcp (commerce/agent_access) and the
+# public store pages (commerce/public_pages). Both go through the storefront binding, nothing else.
+agent_access.bind(app)
+app.middleware("http")(metrics.middleware)
+app.add_route("/metrics", metrics.scrape, methods=["GET"])
+# The demo catalogue's pictures, committed under infra/demo/images. Product rows
+# store the served path (/static/products/SKU-001.svg); the storefront makes it
+# absolute for outside agents and the console prefixes the API's origin.
+if commerce_demo.images_dir().is_dir():
+    app.mount(
+        "/static/products",
+        NoCacheStatic(directory=str(commerce_demo.images_dir())),
+        name="product_images",
+    )
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origin_list,
@@ -186,6 +222,10 @@ for r in (
     commerce_agent.router,
     catalog.router,
     checkout.router,
+    wallet.router,
+    commerce_demo.router,
+    public_pages.router,
+    impact.router,
     commerce_decisions.router,
     offers.router,
     offers.public,

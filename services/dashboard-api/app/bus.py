@@ -26,6 +26,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from .config import settings
+from .pool import KeyedPool
 
 log = logging.getLogger("shelfiq.bus")
 
@@ -57,6 +58,17 @@ def _mark_traffic() -> None:
     _broker_state["last_message_at"] = datetime.now(timezone.utc).isoformat()
 
 
+# Inbound MQTT goes through a keyed worker pool (see pool.py). Created here so
+# metrics can read its depth; started by run() once there is an event loop.
+async def _ingest(topic: str, raw: bytes):
+    from . import ingest  # lazy, as in run(): keeps the module importable without a broker
+
+    return await ingest.handle(topic, raw)
+
+
+ingest_pool = KeyedPool(_ingest, workers=settings.ingest_workers)
+
+
 def broker_state() -> dict[str, Any]:
     return dict(_broker_state)
 
@@ -83,6 +95,10 @@ def emit(event_type: str, **payload: Any) -> None:
         "ts": datetime.now(timezone.utc).isoformat(),
         **payload,
     }
+    if event_type in ("products", "price", "inventory", "settings", "categories"):
+        from . import cache
+
+        cache.invalidate("storefront:")
     for q in list(_subscribers):
         try:
             q.put_nowait(event)
@@ -178,7 +194,19 @@ async def _drain_backlog() -> None:
 async def run(stop: asyncio.Event) -> None:
     """Hold an MQTT connection open, reconnecting with backoff, until `stop`.
 
-    Importing aiomqtt lazily keeps the service importable (and testable, and
+    The ingest pool lives exactly as long as this call: started on this event
+    loop, stopped on the way out, so a later run (the next test, say) never
+    inherits workers from a loop that has since closed.
+    """
+    ingest_pool.start()
+    try:
+        await _run(stop)
+    finally:
+        await ingest_pool.stop()
+
+
+async def _run(stop: asyncio.Event) -> None:
+    """Importing aiomqtt lazily keeps the service importable (and testable, and
     runnable against Postgres alone) on a machine with no broker library.
     """
     global _client
@@ -195,7 +223,7 @@ async def run(stop: asyncio.Event) -> None:
         _broker_state.update(connected=False, enabled=False, error="aiomqtt not installed")
         return
 
-    from . import ingest, db
+    from . import db
     from retail.mqtt import options
 
     backoff = 1.0
@@ -236,11 +264,17 @@ async def run(stop: asyncio.Event) -> None:
                         product_id=product['product_id'], min_price=float(product['min_price']), max_price=float(product['max_price']),
                         auto_approve_pct=float(product['auto_approve_pct']) if product['auto_approve_pct'] is not None else None,
                         set_by=product['policy_set_by'] or 'system',ts=datetime.now(timezone.utc).isoformat()),retain=True)
+                # The Wi-Fi LCDs follow the retained display map: after a broker
+                # restart or a reseed it has to say what the database says.
+                from . import gate  # gate imports this module
+                await gate.publish_display_map()
                 async for message in client.messages:
                     if stop.is_set():
                         break
                     _mark_traffic()
-                    await ingest.handle(str(message.topic), message.payload)
+                    # Keyed by product: one product's messages stay in order,
+                    # different products are handled in parallel.
+                    await ingest_pool.submit(str(message.topic), message.payload)
 
         except asyncio.CancelledError:
             raise

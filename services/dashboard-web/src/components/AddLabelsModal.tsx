@@ -9,7 +9,10 @@
  *
  * A tag becomes either the next new label, or an existing label with no tag
  * behind it (one whose tag broke, or one of the demo's), which keeps that
- * label's product, position and history.
+ * label's product and history.
+ *
+ * Opened from a product's page ("Link a label" → "Set up a new e-ink tag"),
+ * `product` is fixed: every tag set up here shows that product.
  */
 
 import { useEffect, useMemo, useState } from 'react';
@@ -33,17 +36,26 @@ function inHand(tag: FoundTag, now: number) {
   return tag.button_at !== null && now - Date.parse(tag.button_at) < IN_HAND_MS;
 }
 
-export function AddLabelsModal({ onClose }: { onClose: () => void }) {
+export function AddLabelsModal({
+  onClose,
+  product,
+}: {
+  onClose: () => void;
+  /** Set up tags for this product only (from the product page). */
+  product?: { product_id: string; name: string };
+}) {
   const { toast } = useShell();
   const state = useResource(() => api.pairing(), []);
-  const products = useResource(() => api.products({ page_size: 200, sort: 'name' }), []);
+  const products = useResource(
+    () => (product ? Promise.resolve(null) : api.products({ page_size: 200, sort: 'name' })),
+    [product?.product_id],
+  );
   const [busy, setBusy] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
 
   const [selected, setSelected] = useState<string | null>(null);
   const [target, setTarget] = useState('');   // '' = a new label, else a tagless label's id
   const [productId, setProductId] = useState('');
-  const [slot, setSlot] = useState('');
 
   useStreamEvents(['pairing', 'labels'], state.reload);
 
@@ -95,28 +107,34 @@ export function AddLabelsModal({ onClose }: { onClose: () => void }) {
       async () => {
         const body: Parameters<typeof api.adoptTag>[0] = { device_id: chosen!.device_id };
         if (target) body.label_id = target;
-        if (productId) body.product_id = productId;
-        if (slot.trim()) body.slot_code = slot.trim().toUpperCase();
+        const forProduct = product?.product_id ?? productId;
+        if (forProduct) body.product_id = forProduct;
         const result = await api.adoptTag(body);
         toast(
-          `${result.label.label_id} is set up. The tag redraws in a few seconds.`,
+          product
+            ? `${result.label.label_id} is set up for ${product.name}. The tag redraws in a few seconds.`
+            : `${result.label.label_id} is set up. The tag redraws in a few seconds.`,
           'ok',
         );
-        if (result.warning) toast(result.warning, 'bad');
         setSelected(null);
         setTarget('');
         setProductId('');
-        setSlot('');
       },
       'Could not set up that tag.',
     );
 
   const productOptions = products.data?.rows ?? [];
+  // A tagless label already showing another product would be moved here.
+  const deviceless = data?.deviceless ?? [];
 
   return (
     <Modal
-      title="Add labels"
-      subtitle="Find new tags and give each one a product."
+      title={product ? `New e-ink tag for ${product.name}` : 'Add labels'}
+      subtitle={
+        product
+          ? 'Find the new tag, then make it a label showing this product.'
+          : 'Find new tags and give each one a product.'
+      }
       width={640}
       onClose={onClose}
       footer={
@@ -226,7 +244,7 @@ export function AddLabelsModal({ onClose }: { onClose: () => void }) {
               }}
             >
               <option value="">A new label</option>
-              {(data?.deviceless ?? []).map((l) => (
+              {deviceless.map((l) => (
                 <option key={l.label_id} value={l.label_id}>
                   {l.label_id}
                   {l.product_name ? ` · ${l.product_name}` : ''} (no tag yet)
@@ -236,45 +254,40 @@ export function AddLabelsModal({ onClose }: { onClose: () => void }) {
             {takeover && (
               <span className={s.hint}>
                 Keeps {takeover.label_id}&rsquo;s history
-                {takeover.product_name ? `, its product (${takeover.product_name})` : ''}
-                {takeover.slot_code ? ` and position ${takeover.slot_code}` : ''}. Choose a product
-                below only to change it.
+                {product
+                  ? `. It shows ${product.name} from now on.`
+                  : takeover.product_name
+                    ? `, and its product (${takeover.product_name}). Choose a product below only to change it.`
+                    : '. Choose a product below.'}
               </span>
             )}
 
-            <label className={s.label} htmlFor="adopt-product">
-              Product
-            </label>
-            <select
-              id="adopt-product"
-              className={`field ${s.input}`}
-              value={productId}
-              onChange={(e) => setProductId(e.target.value)}
-            >
-              <option value="">{takeover ? 'Keep its product' : 'None for now'}</option>
-              {productOptions.map((p) => (
-                <option
-                  key={p.product_id}
-                  value={p.product_id}
-                  disabled={!!p.label_id && p.label_id !== target}
+            {product ? (
+              <p className={s.hint}>
+                Shows <strong>{product.name}</strong>. A product can have several labels.
+              </p>
+            ) : (
+              <>
+                <label className={s.label} htmlFor="adopt-product">
+                  Product
+                </label>
+                <select
+                  id="adopt-product"
+                  className={`field ${s.input}`}
+                  value={productId}
+                  onChange={(e) => setProductId(e.target.value)}
                 >
-                  {p.name}
-                  {p.label_id && p.label_id !== target ? ` (on ${p.label_id})` : ''}
-                </option>
-              ))}
-            </select>
-
-            <label className={s.label} htmlFor="adopt-slot">
-              Shelf position <span className={s.optional}>optional</span>
-            </label>
-            <input
-              id="adopt-slot"
-              className={`field ${s.input} ${s.mono}`}
-              value={slot}
-              placeholder={takeover?.slot_code ?? 'A3-04'}
-              onChange={(e) => setSlot(e.target.value.toUpperCase())}
-            />
-            <span className={s.hint}>Must already exist under Locations.</span>
+                  <option value="">{takeover ? 'Keep its product' : 'None for now'}</option>
+                  {/* A product can have several labels, so none is unavailable. */}
+                  {productOptions.map((p) => (
+                    <option key={p.product_id} value={p.product_id}>
+                      {p.name}
+                      {p.label_count > 0 ? ` (${p.label_count} ${p.label_count === 1 ? 'label' : 'labels'})` : ''}
+                    </option>
+                  ))}
+                </select>
+              </>
+            )}
 
             <Button className={s.assignBtn} busy={busy === 'assign'} onClick={assign}>
               {target ? `Make it ${target}` : 'Make it a new label'}

@@ -134,21 +134,13 @@ async def config_seen(label_id: str, raw: bytes) -> None:
         seen = json.loads(raw)
     except (json.JSONDecodeError, UnicodeDecodeError):
         seen = {}
-    row = await db.fetchrow(
-        """SELECT l.device_id, l.product_id, p.name
-             FROM shelf_labels l
-             LEFT JOIN products p ON p.product_id = l.product_id
-            WHERE l.label_id = $1""",
-        label_id,
-    )
-    if row is None or row["device_id"] is None:
+    want = await gate.label_config(label_id)
+    if want is None:
         log.info("retained config for %s names tag %s, which the database doesn't link:"
                  " deleting it", label_id, seen.get("device_id"))
         await gate.clear_label_config(label_id)
         return
-    if (seen.get("device_id"), seen.get("product_id"), seen.get("display_name")) != (
-        row["device_id"], row["product_id"], row["name"]
-    ):
+    if any(seen.get(key) != value for key, value in want.items()):
         log.info("retained config for %s disagrees with the database; republishing", label_id)
         await gate.publish_label_config(label_id)
 

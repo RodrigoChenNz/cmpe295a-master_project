@@ -27,7 +27,41 @@ export interface Checkout {
   order?: { id: string };
   expires_at: string;
 }
+export interface Impact {
+  since: string;
+  horizon_days: number;
+  margin_gained: { estimated: string; decisions: number; observed_decisions: number; observed_gross_profit_24h: string; basis: string };
+  procurement: { purchase_orders: number; units: number; committed: string; gross_profit_protected: string; basis: string };
+  passed_to_customers: { markdowns: string; deal_discounts: string; deals: number; total: string; basis: string };
+  net: string;
+  sales: { revenue: string; gross_profit: string; units: number; orders: number };
+  series: { day: string; margin: string; customers: string; procurement: string }[];
+  decisions: { product_id: string; name: string; from: string; to: string; status: string; reason_tag: string; decided_at: string; forecast_daily: number; estimated_value: string; observed: { units: number; revenue: string; gross_profit: string } | null }[];
+  deals: { decision_id: string; decided_by: string | null; units: number; discount: string; at: string }[];
+  purchase_orders: { po_id: string; status: string; units: number; cost: string; gross_profit_protected: string; at: string }[];
+}
+export interface Platform {
+  demo_mode: boolean;
+  cache: string;
+  ingest: { workers: number; queued: number; handled: number; failed: number; busy_seconds: number };
+  outbox_pending: number;
+  broker_connected: boolean;
+  metrics_path: string;
+  grafana_url: string;
+}
+export interface LoadResult {
+  http: { requests: number; concurrency: number; seconds: number; per_second: number | null; p50_ms: number | null; p95_ms: number | null; max_ms: number | null; mean_ms: number | null; statuses: Record<string, number>; cache: string };
+  ingest: { messages: number; handled?: number; failed?: number; seconds: number; peak_queue: number; per_second: number | null; workers?: number };
+  note: string;
+}
+export interface Wallet {
+  balance_minor: number;
+  currency: string;
+  demo: boolean;
+  entries: { kind: string; amount_minor: number; memo: string; created_at: string }[];
+}
 export interface Order {
+  payment?: { status: string; method: string; amount: number; wallet_balance_minor?: number };
   adjustments?: { id: string; description: string; totals: {type: string; amount: number}[] }[];
   id: string;
   status: string;
@@ -147,17 +181,32 @@ export interface Decision {
   status: string;
   subject: Record<string, string>;
   proposal: Record<string, unknown>;
+  /** Price decisions carry the pricing worker's additive explanation: base_value
+   *  plus every shap contribution equals the proposed price (contracts/explain).
+   *  Other kinds carry a summary and, sometimes, named factors. */
   explanation: {
     summary?: string;
+    base_value?: string | number | null;
+    shap?: { feature: string; value: number | string }[];
+    metadata?: Record<string, unknown>;
     factors?: { name: string; value?: string | number; effect?: string }[];
   } | null;
-  verdict: { reason?: string; actor: string; tags?: string[] } | null;
+  verdict: { reason?: string; actor: string; at?: string; tags?: string[]; final_price?: string | null } | null;
   expires_at: string;
+  created_at?: string;
+  run_id?: string | null;
+  agent_version?: string | null;
+}
+export interface BulkApproval {
+  approved: string[];
+  skipped: { product_id: string; reason: string }[];
+  count: number;
 }
 export interface CatalogProduct {
   id: string;
   title: string;
   description: { plain: string };
+  media?: { type: string; url: string }[];
   variants: {
     price: { amount: number; currency: string };
     availability: { available: boolean };

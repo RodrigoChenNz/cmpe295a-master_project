@@ -1,22 +1,20 @@
 /* The Add product modal.
  *
- * A new product joins the catalogue with no shelf label, which is why the
- * footer says so and the shelf preview is captioned "Written when the label is
- * paired" rather than presented as something a shopper can see. Its location
- * in the store is optional here: a catalogue is usually entered first and
- * linked to the layout afterwards, from Locations or the product page.
+ * Product information only. A new product joins the catalogue with no shelf
+ * label, and the footer says so: its labels (any number, e-ink or LCD) are
+ * linked from its page afterwards, and its places in the store are set on the
+ * Locations page. The previews of what a label shows live there too, beside
+ * each label, rather than here before any label exists.
  *
  * Three things here are not cosmetic:
  *
- * 1. **The display name auto-derives from the product name until you edit it.**
- *    After that it stops tracking, permanently. Most products want the name
- *    cut to sixteen characters; the ones that do not need a human, and a field
- *    that silently re-derives after you have corrected it is worse than one
- *    that never helped.
- * 2. **The 16-character counter is a hardware limit made visible.** Past
- *    sixteen the label firmware drops the rest — the name does not wrap, it
- *    disappears — so the preview renders exactly what `gate.render_lines` will
- *    publish, via the shared helpers in lib/format.
+ * 1. **The short shelf name auto-derives from the product name until you edit
+ *    it.** After that it stops tracking, permanently. Most products want the
+ *    name cut to sixteen characters; the ones that do not need a human, and a
+ *    field that silently re-derives after you have corrected it is worse than
+ *    one that never helped.
+ * 2. **The 16-character counter is a hardware limit made visible.** It is
+ *    line 1 of an LCD label, and past sixteen the firmware drops the rest.
  * 3. **The opening price is manager-only.** It becomes a price_history row
  *    carrying `approval` and `approved_by`, and a retained message that goes
  *    live the instant a label is paired. Staff see what will happen instead of
@@ -25,11 +23,9 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { api, ApiError } from '../lib/api';
-import { shelfLine1, shelfLine2 } from '../lib/format';
+import { shelfLine1 } from '../lib/format';
 import { useDebounced, useResource } from '../lib/useStream';
-import type { LabelKind, NewProductBody, ProductDetail } from '../lib/types';
-import { ShelfDisplay } from './ShelfDisplay';
-import { LocationPicker } from './LocationPicker';
+import type { NewProductBody, ProductDetail } from '../lib/types';
 import { Button, Modal } from './ui';
 import s from './AddProductModal.module.css';
 
@@ -51,11 +47,15 @@ interface Draft {
   cost: string;
   stock: string;
   displayName: string;
+  unit: string;
+  regularPrice: string;
+  origin: string;
 }
 
 const EMPTY: Draft = {
   name: '', category: '', sku: '', upc: '', brand: '',
   supplier: '', price: '', cost: '', stock: '', displayName: '',
+  unit: 'each', regularPrice: '', origin: '',
 };
 
 interface Props {
@@ -69,11 +69,9 @@ interface Props {
 
 export function AddProductModal({ categories, canSetPrice, onClose, onCreated }: Props) {
   const [draft, setDraft] = useState<Draft>(EMPTY);
-  const [locationId, setLocationId] = useState<string | null>(null);
   // One-way: once the display name has been edited by hand it never resumes
   // tracking the product name, even if cleared.
   const [displayTouched, setDisplayTouched] = useState(false);
-  const [kind, setKind] = useState<LabelKind>('lcd');
   const [submitted, setSubmitted] = useState(false);
   const [upcError, setUpcError] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
@@ -85,8 +83,6 @@ export function AddProductModal({ categories, canSetPrice, onClose, onCreated }:
 
   const displayName = displayTouched ? draft.displayName : shelfLine1(draft.name);
 
-  // The preview device is a way of looking at the product, not a property of
-  // it, so switching it does not make the form dirty.
   const dirty = useMemo(
     () => (Object.keys(EMPTY) as (keyof Draft)[]).some((k) => draft[k] !== EMPTY[k]),
     [draft],
@@ -175,7 +171,9 @@ export function AddProductModal({ categories, canSetPrice, onClose, onCreated }:
         stock_on_hand: draft.stock.trim() === '' ? null : Number(draft.stock),
         price: canSetPrice && draft.price.trim() ? draft.price.trim() : null,
         agent_excluded: false,
-        location_id: locationId,
+        unit: draft.unit.trim() || 'each',
+        regular_price: draft.regularPrice.trim() || null,
+        origin: draft.origin.trim() || null,
       };
       onCreated(await api.createProduct(body));
     } catch (err) {
@@ -203,12 +201,12 @@ export function AddProductModal({ categories, canSetPrice, onClose, onCreated }:
     <>
       <Modal
         title="Add a product"
-        subtitle="Only the name and cost are required. Location and shelf label can come later."
+        subtitle="Only the name and cost are required. Shelf labels are linked from its page."
         width={620}
         onClose={requestClose}
         footer={
           <>
-            <span className={s.hint}>No shelf shows it until you pair a label to it.</span>
+            <span className={s.hint}>No shelf shows it until you link a label to it.</span>
             <Button variant="secondary" onClick={requestClose}>
               Cancel
             </Button>
@@ -295,14 +293,34 @@ export function AddProductModal({ categories, canSetPrice, onClose, onCreated }:
             </Field>
           </div>
 
-          <Field
-            label="Location"
-            hint="Optional. You can link it later from Locations or the product page."
-          >
-            <LocationPicker
+          {/* On an e-ink label beside the price; a regular price above the
+              approved one shows as a sale. */}
+          <div className={s.row2}>
+            <Field label="Sold by (unit)" hint="each, per lb, 6-pack">
+              <input
+                className={`field ${s.input}`}
+                value={draft.unit}
+                maxLength={8}
+                onChange={(e) => set('unit', e.target.value)}
+              />
+            </Field>
+            <Field label="Regular price" hint="Optional. A lower price shows as a sale">
+              <input
+                className={`field ${s.mono}`}
+                inputMode="decimal"
+                placeholder="4.99"
+                value={draft.regularPrice}
+                onChange={(e) => set('regularPrice', e.target.value)}
+              />
+            </Field>
+          </div>
+          <Field label="Origin" hint="Optional. Shown on a label only if chosen there">
+            <input
               className={`field ${s.input}`}
-              value={locationId}
-              onChange={setLocationId}
+              placeholder="France"
+              value={draft.origin}
+              maxLength={40}
+              onChange={(e) => set('origin', e.target.value)}
             />
           </Field>
 
@@ -346,35 +364,15 @@ export function AddProductModal({ categories, canSetPrice, onClose, onCreated }:
             </Field>
           </div>
 
-          {/* ── The shelf display ─────────────────────────────────────────
-              Set apart because this is where a hardware limit becomes the
-              user's problem, and it should not read as one more text field. */}
-          <div className={s.shelfBlock}>
-            <div className={s.shelfHead}>
-              <span className={s.shelfLabelRow}>
-                <label className={s.label} htmlFor="add-display-name">
-                  Shelf display
-                </label>
-                <span className={s.kindSwitch} role="group" aria-label="Preview as">
-                  {(['lcd', 'eink'] as const).map((k) => (
-                    <button
-                      key={k}
-                      type="button"
-                      className={s.kindOption}
-                      data-active={kind === k || undefined}
-                      aria-pressed={kind === k}
-                      onClick={() => setKind(k)}
-                    >
-                      {k === 'lcd' ? '16×2 LCD' : 'E-ink'}
-                    </button>
-                  ))}
-                </span>
-              </span>
+          <div className={s.field}>
+            <span className={s.shortHead}>
+              <label className={s.label} htmlFor="add-display-name">
+                Short shelf name
+              </label>
               <span className={s.counter} data-warn={displayName.length > 14 || undefined}>
                 {displayName.length} / 16
               </span>
-            </div>
-
+            </span>
             <input
               id="add-display-name"
               className={`field ${s.displayInput}`}
@@ -385,20 +383,10 @@ export function AddProductModal({ categories, canSetPrice, onClose, onCreated }:
                 set('displayName', e.target.value.toUpperCase().slice(0, 16));
               }}
             />
-
-            <ShelfDisplay
-              kind={kind}
-              line1={shelfLine1(displayName)}
-              line2={shelfLine2(draft.price || null, 'New product')}
-              fullName={draft.name}
-              price={draft.price || null}
-              brand={draft.brand || null}
-              size="sm"
-              caption="Written when the label is paired"
-              // The block above already shows N / 16, and two counters
-              // disagreeing on their thresholds would be worse than one.
-              showCounter={false}
-            />
+            <span className={s.fieldHint}>
+              Line 1 of an LCD label, which cuts at sixteen characters. It follows the product name
+              until you change it.
+            </span>
           </div>
 
           {formError && (

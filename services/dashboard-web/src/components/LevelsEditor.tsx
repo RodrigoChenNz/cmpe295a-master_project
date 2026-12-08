@@ -79,7 +79,7 @@ export function LevelsEditor({
               }
             />
             <span className={s.role}>
-              {i === 0 ? 'Top level' : i === names.length - 1 ? 'Positions go here' : ''}
+              {i === 0 ? 'Top level' : i === names.length - 1 ? 'Lowest level' : ''}
             </span>
             {canRemove && (
               <button
@@ -107,8 +107,8 @@ export function LevelsEditor({
         <span className={s.previewPath}>{trimmed.map((n) => n || '…').join(' › ')}</span>
         <span className={s.previewNote}>
           Every location sits at one of these levels, each inside the one above
-          it. Shelf positions — where a label hangs — go on the lowest level,{' '}
-          <strong>{trimmed[trimmed.length - 1] || '…'}</strong>.
+          it. Products can be placed at any level; the lowest,{' '}
+          <strong>{trimmed[trimmed.length - 1] || '…'}</strong>, is the most exact.
         </span>
       </div>
       )}

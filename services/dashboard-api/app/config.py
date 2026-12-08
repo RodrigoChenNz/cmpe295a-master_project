@@ -61,6 +61,21 @@ class Settings(BaseSettings):
 
     cors_origins: str = "http://localhost:5173"
 
+    # Mock competitor stores (services/competitors). Empty disables the lookups;
+    # the simulator and the nightly market step then fall back to synthetic prices.
+    competitors_url: str = ""
+    # Demo helpers: a frozen calendar date (also read by the workers) and the
+    # reset endpoint. Both stay off unless set explicitly.
+    shelfiq_demo_date: str = ""
+    demo_mode: bool = False
+
+    # Production tenets. A shared read cache when REDIS_URL is set (otherwise an
+    # in-process one with the same behaviour), and the size of the keyed worker
+    # pool that handles inbound MQTT messages (one product's messages stay in
+    # order; different products proceed in parallel).
+    redis_url: str = ""
+    ingest_workers: int = 8
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]

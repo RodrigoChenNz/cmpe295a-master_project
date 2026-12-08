@@ -263,15 +263,6 @@ export function Rules() {
             onChange={(v) => limits.set('min_hours_between', v)}
             hint="Measured from the last price that reached the shelf."
           />
-          <Limit
-            label="A suggestion lapses after"
-            suffix="hours"
-            value={limits.draft?.proposal_ttl_hours ?? ''}
-            dirty={limits.dirtyKeys.has('proposal_ttl_hours')}
-            disabled={!canEdit}
-            onChange={(v) => limits.set('proposal_ttl_hours', v)}
-            hint="Undecided after this, and the shelf keeps its price."
-          />
         </div>
       </section>
 

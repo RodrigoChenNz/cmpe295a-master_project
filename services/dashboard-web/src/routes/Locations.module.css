@@ -152,24 +152,60 @@
   flex-wrap: wrap;
 }
 
-/* ── Slot table ───────────────────────────────────────────────────────── */
+/* ── Cards on the right ──────────────────────────────────────────────── */
 
 .slotCard {
   overflow: hidden;
 }
 
-.slotToolbar {
-  padding: 12px 18px;
-  border-bottom: 1px solid var(--border-card);
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
+/* The locations inside the selection, each one a row to drill into. */
+.subList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
-.slotCount {
-  margin-left: auto;
+.subList li + li {
+  border-top: 1px solid var(--divider);
+}
+.subRow {
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto 14px;
+  align-items: center;
+  gap: 16px;
+  padding: 12px 18px;
+  border: none;
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.subRow:hover {
+  background: var(--row-hover);
+}
+.subName {
+  font-size: var(--fs-card);
+  color: var(--ink-strong);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.subMeta {
+  font-size: var(--fs-xs);
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+.subCount {
   font-size: var(--fs-xs);
   color: var(--ink-2);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.subChevron {
+  color: var(--ink-muted);
+  font-size: 18px;
+  line-height: 1;
 }
 
 .slotEmpty {
@@ -215,8 +251,10 @@
   text-align: left;
   white-space: nowrap;
 }
-.thFirst { padding-left: 18px; }
-.thLast  { padding-right: 18px; }
+.thFirst,
+.tdFirst { padding-left: 18px; }
+.thLast,
+.tdLast  { padding-right: 18px; }
 .right   { text-align: right; }
 
 .row[data-clickable] {
@@ -236,43 +274,9 @@
   border-bottom: none;
 }
 
-.codeCell {
-  padding-left: 18px;
-  font-family: var(--font-mono);
-  font-size: var(--fs-body);
-  white-space: nowrap;
-}
-
 .whereCell {
   font-size: var(--fs-xs);
   color: var(--ink-2);
-}
-
-.priceCell {
-  font-weight: 600;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-
-.labelCell {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.labelKind {
-  font-size: 11px;
-  color: var(--ink-muted);
-}
-
-.statusCell {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  align-items: flex-start;
-}
-.seen {
-  font-size: 11px;
-  color: var(--ink-muted);
 }
 
 .mono {
@@ -297,11 +301,6 @@
   font-size: var(--fs-xs);
   font-weight: 600;
   color: var(--ink-strong);
-}
-
-.monoInput {
-  font-family: var(--font-mono);
-  letter-spacing: 0.06em;
 }
 
 .fieldHint {
@@ -443,6 +442,26 @@
 }
 .linkRow:hover {
   background: var(--row-hover);
+}
+.linkRow[data-disabled] {
+  cursor: default;
+  color: var(--ink-muted);
+}
+.placeLine {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.placeLine > span:first-child {
+  margin-right: auto;
+}
+/* "Choose bay": small, beside "Here", so it reads as a step still to do. */
+.chooseBay {
+  height: 28px;
+  width: auto;
+  max-width: 200px;
+  padding: 0 26px 0 8px;
+  font-size: var(--fs-xs);
 }
 .linkName {
   min-width: 0;

@@ -88,13 +88,29 @@ status, signal, battery, and whether the glass shows the current price.
 
 ```
 ┌──────────────────────────────────────┐
-│ Sourdough Loaf 800g                  │  product name, from the console
-│ $3.49                                │  price, large
-│ Competitor up                        │  reason_tag verbatim
-│──────────────────────────────────────│
-│ SKU-002                    SHLF-0108 │  for staff: product and label id
+│ 55" 4K Smart TV Ultra         ▐SALE▌ │  product name, wrapped to a second
+│ HD Pro                               │  line when long; SALE when on sale
+│                $499.00               │  regular price, struck through (sale only)
+│ $449.00        each                  │  price, large, and its unit
+│ Origin Mexico | Lumira  ▌▌ ▌▌▌ ▌ ▌▌▌ │  extras chosen on the label's page,
+│ Electronics             ▌▌ ▌▌▌ ▌ ▌▌▌ │  wrapped; barcode bottom right
+│                         036000291452 │
 └──────────────────────────────────────┘
 ```
+
+The price sits at the same height whether the name takes one line or two, so
+prices line up along a shelf. The barcode is one pixel a module (95 px for an
+EAN-13, about 0.19 mm a bar): phone cameras read it, but it is under the EAN
+minimum, so a laser scanner may not.
+
+All of it is composed by the console (`services/dashboard-api/app/label_content.py`),
+and the console's preview draws the same layout (`services/dashboard-web/src/lib/einkLabel.ts`).
+On the product's page: **Sold by (unit)**, **Regular price** (a sale shows when
+the approved price is below it), **Origin** and **UPC** (8, 12 or 13 digits; a
+wrong check digit still draws, but no scanner reads it). On the label's page,
+**On the label**: which extras to show (brand, origin, stock, SKU, category), in
+the order ticked. Labels on firmware 4 and a gateway older than gw-0.3 don't
+understand this: reflash the gateway and every label together.
 
 Before that it shows **Not set up** (with its device ID and how to set it up),
 then **SHLF-0318 · Ready, not assigned** until it has a product, and the product

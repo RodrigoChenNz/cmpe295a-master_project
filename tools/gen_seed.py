@@ -2,19 +2,23 @@
 """Generate infra/postgres/03-seed.sql from the ShelfIQ design prototype's own
 sample catalogue. Run from the repo root; writes the .sql file in place.
 
-The catalogue, labels, suggestions and decisions below are transcribed verbatim
-from `design_handoff_shelfiq/ShelfIQ Instrument.dc.html` (PROD, LAB, ACT, SUG).
+The catalogue, suggestions and decisions below are transcribed verbatim
+from `design_handoff_shelfiq/ShelfIQ Instrument.dc.html` (PROD, ACT, SUG). The design's
+label list (LAB) is gone: the seed has no shelf labels.
 Price history is synthesised around each product's real current price so the
 charts have something to draw. The whole file is sample data and says so.
 """
 import hashlib
 import random
 import uuid
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 NOW = datetime(2026, 9, 17, 14, 5, tzinfo=timezone.utc)
+
+# The product pictures, from tools/product_art.py.
+IMAGES = Path(__file__).resolve().parents[1] / 'infra' / 'demo' / 'images'
 
 # name, display, category, price, cost, stock, label, label_status, expiry_days,
 # attn, upc, units_per_day, last_change_pct, last_when, brand, supplier, sku
@@ -47,30 +51,13 @@ PROD = [
     ['Linen Summer Dress', 'DRESS LINEN', 'Clothing', 68, 33, 8, '', 'unassigned', None, 'End-of-season markdown proposed', '5010024030612', 1.1, -4.8, '08 Sep', 'Brackenfield', 'Brackenfield Apparel', 'CL-1182'],
 ]
 
-# label_id, product name, slot, status, last seen, rssi, bars, battery, firmware
-LAB = [
-    ['SHLF-0142', 'Organic Whole Milk 1L', 'A3-04', 'online', 12, -52, 94, '1.4.2'],
-    ['SHLF-0108', 'Sourdough Loaf 800g', 'B1-02', 'syncing', 60, -61, 88, '1.4.2'],
-    ['SHLF-0121', 'Free-Range Eggs 12pk', 'A2-11', 'online', 40, -49, 91, '1.4.2'],
-    ['SHLF-0117', 'Greek Yogurt 500g', 'A3-09', 'failed', 540, -78, 12, '1.3.9'],
-    ['SHLF-0134', 'Cherry Tomatoes 250g', 'C4-07', 'failed', 1320, -81, 46, '1.3.9'],
-    ['SHLF-0102', 'Salted Butter 250g', 'A1-06', 'offline', 25200, -95, 4, '1.3.9'],
-    ['SHLF-0166', 'Rye Crackers 200g', 'D3-08', 'offline', 39600, -95, 0, '1.3.9'],
-    ['SHLF-0151', 'Atlantic Salmon Fillet', 'E1-03', 'online', 18, -55, 77, '1.4.2'],
-    ['SHLF-0147', 'Gala Apples 1kg', 'C1-01', 'online', 120, -58, 83, '1.4.2'],
-    ['SHLF-0129', 'Baby Spinach 200g', 'C2-05', 'online', 180, -56, 86, '1.4.2'],
-    ['SHLF-0090', 'Arabica Coffee Beans 500g', 'D2-01', 'online', 60, -63, 79, '1.4.2'],
-    ['SHLF-0163', None, None, 'unassigned', 5, -58, 100, '1.4.2'],
-    ['SHLF-0210', '55" 4K Smart TV', 'F1-01', 'online', 30, -54, 88, '1.4.2'],
-    ['SHLF-0214', 'Wireless Earbuds Pro', 'F2-02', 'online', 60, -59, 92, '1.4.2'],
-    ['SHLF-0218', 'Bluetooth Speaker Mini', 'F2-03', 'failed', 840, -79, 38, '1.3.9'],
-    ['SHLF-0221', 'USB-C Charger 65W', 'F2-06', 'online', 120, -57, 85, '1.4.2'],
-    ['SHLF-0225', 'Robot Vacuum R30', 'F1-04', 'offline', 32400, -95, 2, '1.3.9'],
-    ['SHLF-0302', 'Merino Wool Jumper', 'G1-02', 'online', 50, -51, 90, '1.4.2'],
-    ['SHLF-0306', 'Cotton Oxford Shirt', 'G1-03', 'online', 180, -60, 81, '1.4.2'],
-    ['SHLF-0309', 'Selvedge Denim Jeans', 'G2-01', 'syncing', 40, -64, 87, '1.4.2'],
-    ['SHLF-0313', 'Quilted Winter Coat', 'G1-08', 'failed', 1560, -83, 29, '1.3.9'],
-    ['SHLF-0317', 'Canvas Trainers', 'G2-04', 'offline', 21600, -95, 7, '1.3.9'],
+# product name, slot: where two sample products sit, which also gives the
+# layout its bays. The seed has no shelf labels at all: a label exists only
+# once a real device is set up (an e-ink tag found by discovery, or an LCD
+# added from a product's page), so every product starts with "No label".
+PLACED = [
+    ['Organic Whole Milk 1L', 'A3-04'],
+    ['Free-Range Eggs 12pk', 'A2-11'],
 ]
 
 # product name, slot, category, current, suggested, rationale, confidence, reason_tag
@@ -275,7 +262,7 @@ VALUES (TRUE, 'SJSU Market', 'STORE-04', 'grocery', 'America/Los_Angeles', 'USD'
     # Bays, derived from the slot codes rather than invented: "A3-04" is bay 3
     # of aisle A, position 4. That gives the third level real structure instead
     # of one synthetic "Bay 1" hung under every aisle.
-    slot_codes = {lab[2] for lab in LAB if lab[2]} | {s[1] for s in SUG if s[1]}
+    slot_codes = {slot for _, slot in PLACED} | {s[1] for s in SUG if s[1]}
     bays: dict[str, tuple[str, str]] = {}
     for code in slot_codes:
         letter, bay_digit = code[0], code[1]
@@ -367,60 +354,37 @@ VALUES (TRUE, 'SJSU Market', 'STORE-04', 'grocery', 'America/Los_Angeles', 'USD'
         pf_rows.append(f"  ({q(pid)}, {q(pack)}, {vals})")
     w(',\n'.join(pf_rows) + ';\n')
 
-    # ── Shelf labels ─────────────────────────────────────────────────────────
-    w('-- ── Shelf labels ────────────────────────────────────────────────────────────')
-    w('-- Every third label is a Heltec Vision Master E213 (e-ink, ESP32); the rest')
-    w('-- are 16x2 character LCDs. Firmware strings differ because the devices do.')
-    w('INSERT INTO shelf_labels (label_id, kind, product_id, slot_code, status,')
-    w('                          last_seen_at, rssi_dbm, battery_pct, firmware, paired_at) VALUES')
-    lab_rows = []
-    label_kind: dict[str, str] = {}
-    for n, lab in enumerate(LAB):
-        lid, pname, slot, status, seen_s, rssi, batt, fw = lab
-        kind = 'eink' if n % 3 == 1 else 'lcd'
-        label_kind[lid] = kind
-        firmware = ('e213-' + fw) if kind == 'eink' else fw
-        pid = pid_by_name.get(pname) if pname else None
-        paired = ts(NOW - timedelta(days=30)) if pid else 'NULL'
-        lab_rows.append(
-            f'  ({q(lid)}, {q(kind)}, {q(pid)}, {q(slot)}, {q(status)},'
-            f' {ts(NOW - timedelta(seconds=seen_s))}, {rssi}, {batt},'
-            f' {q(firmware)}, {paired})'
-        )
-    w(',\n'.join(lab_rows) + ';\n')
+    # ── Product pictures ─────────────────────────────────────────────────────
+    # The committed tiles (tools/product_art.py), at the path the API serves
+    # them from. The hash makes a regenerated picture a new URL, the same way
+    # the demo reset names them.
+    pics = []
+    for i, _ in enumerate(PROD, start=1):
+        pid = f'SKU-{i:03d}'
+        art = IMAGES / f'{pid}.svg'
+        if art.is_file():
+            digest = hashlib.sha1(art.read_bytes()).hexdigest()[:8]
+            pics.append(f"  ({q(pid)}, {q(f'/static/products/{pid}.svg?v={digest}')})")
+    if pics:
+        w('-- ── Product pictures ────────────────────────────────────────────────────────')
+        w('UPDATE products p SET image_url = v.image_url FROM (VALUES')
+        w(',\n'.join(pics))
+        w(') AS v(product_id, image_url) WHERE p.product_id = v.product_id;\n')
 
-    # Each labelled product lives in the bay its label hangs in. Products with no
-    # label stay unassigned, which is the state a real catalogue starts in.
+    label_kind: dict[str, str] = {}  # no seeded labels, so no pushes either
+
+    # Two products are placed in their bays; the rest stay in no location,
+    # which is the state a real catalogue starts in.
     placed = sorted(
         (pid_by_name[pname], slots[slot])
-        for _, pname, slot, *_ in LAB
-        if pname and slot and pname in pid_by_name
+        for pname, slot in PLACED
+        if pname in pid_by_name
     )
     if placed:
-        w('-- Products live where their label hangs; unlabelled ones stay unassigned.')
+        w('-- Two products are placed in a bay; the rest are in no location yet.')
         w('UPDATE products p SET location_id = v.location_id FROM (VALUES')
         w(',\n'.join(f'  ({q(pid)}, {q(loc)})' for pid, loc in placed))
         w(') AS v(product_id, location_id) WHERE p.product_id = v.product_id;\n')
-
-    w('INSERT INTO label_events (label_id, event_type, detail, ts) VALUES')
-    ev_rows = []
-    for lab in LAB:
-        lid, _, _, status, seen_s, _, batt, fw = lab
-        ev_rows.append(
-            f"  ({q(lid)}, 'connected', '{{\"firmware\": \"{fw}\"}}'::jsonb,"
-            f' {ts(NOW - timedelta(days=30))})'
-        )
-        if status == 'offline':
-            ev_rows.append(
-                f"  ({q(lid)}, 'disconnected', '{{\"last_rssi\": {lab[5]}}}'::jsonb,"
-                f' {ts(NOW - timedelta(seconds=seen_s))})'
-            )
-        if batt <= 15:
-            ev_rows.append(
-                f"  ({q(lid)}, 'battery_low', '{{\"battery_pct\": {batt}}}'::jsonb,"
-                f' {ts(NOW - timedelta(hours=6))})'
-            )
-    w(',\n'.join(ev_rows) + ';\n')
 
     # ── Price history ────────────────────────────────────────────────────────
     w('-- ── Price history ───────────────────────────────────────────────────────────')
@@ -430,7 +394,6 @@ VALUES (TRUE, 'SJSU Market', 'STORE-04', 'grocery', 'America/Los_Angeles', 'USD'
     w('INSERT INTO price_history (product_id, price, currency, decision_id,'
       ' reason_tag, approval, approved_by, agent_version, ts) VALUES')
     hist_rows = []
-    decided: list[tuple] = []
     for i, p in enumerate(PROD, start=1):
         pid = f'SKU-{i:03d}'
         current = money(p[3])
@@ -490,16 +453,17 @@ VALUES (TRUE, 'SJSU Market', 'STORE-04', 'grocery', 'America/Los_Angeles', 'USD'
         settled = 'NULL' if result == 'pending' else ts(when + timedelta(seconds=9))
         prod = prod_by_name[pname]
         line2 = f'${new}'.ljust(9)[:9] + ('WAS ' + str(old))[:7] if new < old else f'${new}'
-        push_rows.append(
-            f'  ({q(lid)}, {q(pid)}, {q(did)}, {new}, {q(prod[1][:16])},'
-            f' {q(line2[:16])}, {q(result)}, {ts(when + timedelta(seconds=2))}, {settled})'
-        )
+        if lid in label_kind:  # a push needs a label that exists
+            push_rows.append(
+                f'  ({q(lid)}, {q(pid)}, {q(did)}, {new}, {q(prod[1][:16])},'
+                f' {q(line2[:16])}, {q(result)}, {ts(when + timedelta(seconds=2))}, {settled})'
+            )
         audit_rows.append(
             f"  ('proposal_received', {q(pid)}, {q(did)}, 'stub-0.1', '{{}}'::jsonb,"
             f' {ts(when - timedelta(minutes=8))})'
         )
         decided_detail = '{"final_price": %s}' % new
-        published_detail = '{"label_id": "%s"}' % lid
+        published_detail = '{"label_id": "%s"}' % lid if lid in label_kind else '{}'
         audit_rows.append(
             f"  ({q('proposal_overridden' if edited else 'proposal_approved')},"
             f" {q(pid)}, {q(did)}, 'rchen', {q(decided_detail)}::jsonb, {ts(when)})"
@@ -542,9 +506,10 @@ VALUES (TRUE, 'SJSU Market', 'STORE-04', 'grocery', 'America/Los_Angeles', 'USD'
       ' reason_tag, approval, approved_by, agent_version, ts) VALUES')
     w(',\n'.join(ph_rows) + ';\n')
 
-    w('INSERT INTO label_pushes (label_id, product_id, decision_id, price, line1,'
-      ' line2, result, published_at, settled_at) VALUES')
-    w(',\n'.join(push_rows) + ';\n')
+    if push_rows:
+        w('INSERT INTO label_pushes (label_id, product_id, decision_id, price, line1,'
+          ' line2, result, published_at, settled_at) VALUES')
+        w(',\n'.join(push_rows) + ';\n')
 
     w('-- ── SHAP explanations ───────────────────────────────────────────────────────')
     w('-- base_value + sum(shap) = proposed_price exactly. Additivity is the one')
@@ -605,7 +570,7 @@ CREATE TABLE sample_data_marker (
     seeded_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 INSERT INTO sample_data_marker (id, note) VALUES
-  (TRUE, 'Catalogue, labels, suggestions and decisions are the design prototype''s sample data. Price history is synthesised.');
+  (TRUE, 'Catalogue, suggestions and price history are synthesised sample data until the first demo reset (Commerce > Platform > Reset demo, or python tools/dev.py reset).');
 
 COMMIT;""")
 

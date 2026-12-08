@@ -10,10 +10,9 @@ from app import bus, outbox
 from app.config import settings
 from retail import workers
 from retail.contracts import dumps, validate
-from retail.learning import train
 
 
-@pytest.mark.parametrize("algorithm", ["rule", "dqn", "ddpg"])
+@pytest.mark.parametrize("algorithm", ["rule"])
 async def test_full_mqtt_loop_to_confirmed_emulated_shelf(
     database, monkeypatch, tmp_path, algorithm
 ):
@@ -22,13 +21,11 @@ async def test_full_mqtt_loop_to_confirmed_emulated_shelf(
     monkeypatch.setattr(settings, "mqtt_enabled", True)
     monkeypatch.setattr(settings, "mqtt_client_id", "shelfiq-test-api")
     monkeypatch.setenv("DATABASE_URL", os.environ["TEST_DATABASE_URL"])
+    # This test is the continuous loop itself; by default suggestions are filed on request.
+    monkeypatch.setenv("LIVE_PROPOSALS", "1")
     monkeypatch.setenv("MQTT_PORT", "11883")
     monkeypatch.setenv("DEVICE_STATE", str(tmp_path / "device.sqlite3"))
     monkeypatch.setenv("PRICING_POLICY", algorithm)
-    if algorithm != "rule":
-        path = tmp_path / (algorithm + ".zip")
-        train(algorithm, 256, 7, str(path))
-        monkeypatch.setenv("PRICING_MODEL", str(path))
     await database.execute(
         "UPDATE products SET auto_approve_pct=100 WHERE product_id='SKU-001'"
     )

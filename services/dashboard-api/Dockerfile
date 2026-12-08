@@ -8,6 +8,7 @@ COPY retail ./retail
 COPY vendor/ucp ./vendor/ucp
 COPY contracts ./contracts
 COPY infra/postgres/migrations ./migrations
+COPY infra/demo ./demo
 RUN useradd --no-create-home --shell /usr/sbin/nologin shelfiq
 USER shelfiq
 EXPOSE 8000

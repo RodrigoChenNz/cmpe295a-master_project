@@ -167,6 +167,15 @@ export function Settings() {
 
   return (
     <div className={s.page}>
+      {/* While the design's seed is in place, the catalogue, suggestions and
+          price history are sample data. Said here, once, rather than on every
+          screen. */}
+      {meta?.sample_data && (
+        <p className={s.sample} role="note">
+          <span className={s.sampleTag}>Sample data</span>
+          <span>{meta.sample_data.note}</span>
+        </p>
+      )}
       {form.serverChanged && (
         <p className={s.stale} role="status">
           Somebody else changed these settings while you were editing. Your

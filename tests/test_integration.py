@@ -51,7 +51,9 @@ async def test_redelivery_does_not_supersede_itself(database):
     )
 
 
-async def test_expired_and_stale_reference_cannot_publish(database):
+async def test_old_expiry_never_lapses_but_a_stale_price_cannot_publish(database):
+    """Suggestions wait for the manager: an expiry in the past means nothing.
+    What still blocks publishing is a proposal whose current price is stale."""
     now = datetime.now(timezone.utc)
     old = proposal(
         ts=(now - timedelta(minutes=10)).isoformat(),
@@ -62,7 +64,7 @@ async def test_expired_and_stale_reference_cannot_publish(database):
         await database.fetchval(
             "SELECT status FROM proposals WHERE decision_id=$1", old["decision_id"]
         )
-        == "expired"
+        == "pending"
     )
     p = proposal(current_price=9.9, proposed_price=10)
     await submit(p)
@@ -290,24 +292,84 @@ async def test_late_old_proposal_cannot_replace_newer_work(database):
     )
 
 
-async def test_expiry_is_checked_during_approval(database):
-    p = proposal()
+async def test_identical_live_proposal_keeps_the_pending_card(database):
+    """The live worker re-proposes every few seconds; when the numbers and the reason
+    have not changed, the pending card keeps its id (so Approve still lands) and
+    lives on; a genuinely different proposal still supersedes it."""
+    first = proposal()
+    await submit(first)
+    twin = proposal(expires_at=(datetime.now(timezone.utc) + timedelta(minutes=10)).isoformat())
+    await submit(twin)
+    status = "SELECT status FROM proposals WHERE decision_id=$1"
+    assert await database.fetchval(status, first["decision_id"]) == "pending"
+    assert await database.fetchval(status, twin["decision_id"]) == "superseded"
+    assert await database.fetchval(
+        "SELECT detail->>'duplicate_of' FROM agent_audit_log WHERE decision_id=$1 AND event_type='proposal_received'",
+        twin["decision_id"],
+    ) == first["decision_id"]
+    changed = proposal(proposed_price=11.9)
+    await submit(changed)
+    assert await database.fetchval(status, first["decision_id"]) == "superseded"
+    assert await database.fetchval(status, changed["decision_id"]) == "pending"
+    assert (await decisions.decide(changed["decision_id"], actor="manager"))["status"] == "approved"
+
+
+async def test_unchanged_price_is_filed_as_a_hold_not_a_decision(database):
+    """proposed == current: the agent chose not to move. Recorded for the run and
+    the audit trail, never pending, so it is not in the inbox and does not count
+    in the bell; a real change for the same product still becomes a card."""
+    hold = proposal(proposed_price=10.4)
+    await submit(hold)
+    assert await database.fetchval(
+        "SELECT status FROM proposals WHERE decision_id=$1", hold["decision_id"]
+    ) == "hold"
+    assert await database.fetchval("SELECT count(*) FROM proposals WHERE status='pending'") == 0
+    with pytest.raises(HTTPException) as err:
+        await decisions.decide(hold["decision_id"], actor="manager")
+    assert err.value.status_code == 409
+    change = proposal()
+    await submit(change)
+    assert await database.fetchval(
+        "SELECT status FROM proposals WHERE decision_id=$1", change["decision_id"]
+    ) == "pending"
+
+
+async def test_approve_all_takes_every_pending_card_through_the_gate(database):
+    from app.commerce.decisions import Bulk, approve_all
+    from types import SimpleNamespace
+
+    first = proposal()
+    await submit(first)
+    # A change big enough to need a human (the fixture's auto-approve band is
+    # narrow); it supersedes `first`, so only `other` is pending now.
+    other = proposal(proposed_price=11.9)
+    await submit(other)
+    result = await approve_all(Bulk(tags=["agree"]), SimpleNamespace(username="manager"))
+    assert result["count"] == 1 and result["approved"] == ["SKU-001"] and result["skipped"] == []
+    assert await database.fetchval(
+        "SELECT status FROM proposals WHERE decision_id=$1", other["decision_id"]
+    ) == "approved"
+    assert await database.fetchval("SELECT count(*) FROM proposals WHERE status='pending'") == 0
+
+
+async def test_a_suggestion_waits_as_long_as_the_manager_needs(database):
+    """Neither housekeeping nor approval looks at expires_at any more."""
+    p = proposal(headline="Demand spike, price up")
     await submit(p)
     await database.execute(
-        "UPDATE proposals SET expires_at=now()-interval '1 second' WHERE decision_id=$1",
+        "UPDATE proposals SET expires_at=now()-interval '1 day' WHERE decision_id=$1",
         p["decision_id"],
     )
-    with pytest.raises(HTTPException) as err:
-        await decisions.decide(p["decision_id"], actor="manager")
-    assert err.value.status_code == 409
-    assert await database.fetchval("SELECT count(*) FROM price_history") == 1
-    await ingest.expire_lapsed()
-    assert (
-        await database.fetchval(
-            "SELECT status FROM proposals WHERE decision_id=$1", p["decision_id"]
-        )
-        == "expired"
-    )
+    assert await ingest.expire_lapsed() == 0
+    assert await database.fetchval(
+        "SELECT status FROM proposals WHERE decision_id=$1", p["decision_id"]
+    ) == "pending"
+    assert await database.fetchval(
+        "SELECT headline FROM proposals WHERE decision_id=$1", p["decision_id"]
+    ) == "Demand spike, price up"
+    result = await decisions.decide(p["decision_id"], actor="manager")
+    assert result["status"] == "approved"
+    assert await database.fetchval("SELECT count(*) FROM price_history") == 2
 
 
 async def test_manual_override_and_rejection_keep_distinct_audit(database):
@@ -424,3 +486,199 @@ async def test_pipeline_readiness_distinguishes_current_and_old_activity(databas
     await database.execute("UPDATE proposals SET ts=now()-interval '10 minutes'")
     old = await status(None)
     assert not next(s for s in old["pipeline"] if s["stage"] == "pricing")["recent"]
+
+
+async def test_a_silent_lcd_label_goes_offline_after_three_missed_heartbeats(database):
+    """The sweep ran with untyped parameters inside a CASE and failed on every tick,
+    so a label that stopped reporting stayed "online" for hours."""
+    await database.execute("DELETE FROM shelf_labels WHERE product_id='SKU-001'")
+    await database.execute(
+        """INSERT INTO shelf_labels(label_id,kind,product_id,status,last_seen_at)
+           VALUES('SHLF-0142','lcd','SKU-001','online',now()-interval '4 minutes')"""
+    )
+    assert await ingest.mark_stale_labels() == 1
+    assert await database.fetchval(
+        "SELECT status FROM shelf_labels WHERE label_id='SHLF-0142'"
+    ) == "offline", "an LCD heartbeats every minute: three missed and it is offline"
+    # The same silence is nothing for an e-ink tag, which sleeps between check-ins.
+    await database.execute(
+        "UPDATE shelf_labels SET kind='eink',status='online',last_seen_at=now()-interval '4 minutes' WHERE label_id='SHLF-0142'"
+    )
+    assert await ingest.mark_stale_labels() == 0
+    assert await database.fetchval("SELECT status FROM shelf_labels WHERE label_id='SHLF-0142'") == "online"
+
+
+async def test_a_hold_withdraws_the_products_stale_suggestion(database):
+    """A later run that finds nothing to change takes the earlier suggestion off the
+    manager's desk: the agent's newest word on a product replaces its older one."""
+    stale = proposal(proposed_price=11.4)
+    await submit(stale)
+    assert await database.fetchval("SELECT status FROM proposals WHERE decision_id=$1", stale["decision_id"]) == "pending"
+    held = proposal(proposed_price=10.4, current_price=10.4, reason_tag="No change needed")
+    await submit(held)
+    rows = {str(r["decision_id"]): r["status"] for r in await database.fetch("SELECT decision_id,status FROM proposals")}
+    assert rows[held["decision_id"]] == "hold"
+    assert rows[stale["decision_id"]] == "superseded", "the stale card left the queue"
+    assert await database.fetchval("SELECT count(*) FROM proposals WHERE status='pending'") == 0
+
+
+async def test_linking_an_lcd_label_moves_its_board_through_the_display_map(database, monkeypatch):
+    """A Wi-Fi LCD has no device id for a label config: the console tells its
+    board which product to show through the retained display map, sent before
+    the price so the board can confirm that price."""
+    from app import auth, gate
+    from app.routers import labels
+
+    await database.execute("""INSERT INTO products(product_id,name,unit_cost,min_price,max_price,auto_approve_pct,stock_on_hand)
+        VALUES('SKU-003','Free range eggs',3,4,8,5,50)""")
+    await database.execute("""INSERT INTO price_history(product_id,price,reason_tag,approval,approved_by,ts)
+        VALUES('SKU-003',5.99,'Initial price','manager','fixture',now()-interval '1 day')""")
+    await database.execute("INSERT INTO shelf_labels(label_id,kind) VALUES('SHLF-002','eink')")
+    sent = []
+
+    async def publish(topic, payload, **kwargs):
+        sent.append((topic, payload, kwargs.get("retain")))
+        return True
+
+    monkeypatch.setattr(bus, "publish", publish)
+    user = auth.CurrentUser("tester", "Test Manager", "manager", "tester@example.com")
+
+    def maps():
+        return [p for t, p, retain in sent if t == gate.DISPLAY_MAP_TOPIC and retain]
+
+    await labels.pair("SHLF-001", labels.PairBody(product_id=None), user)
+    assert maps()[-1]["displays"] == [{"label": "SHLF-001", "sku": None, "name": None}], \
+        "unlinked: the board shows Not linked; the e-ink label is not on the map"
+
+    await labels.pair("SHLF-001", labels.PairBody(product_id="SKU-003"), user)
+    assert maps()[-1]["displays"] == [{"label": "SHLF-001", "sku": "SKU-003", "name": "FREE RANGE EGGS"}]
+    # The price follows through the outbox, so the board already shows SKU-003
+    # when it arrives and draws (and confirms) the console's exact lines.
+    assert await database.fetchval(
+        "SELECT count(*) FROM label_pushes WHERE label_id='SHLF-001' AND product_id='SKU-003'"
+    ) == 1
+
+    sent.clear()
+    await database.execute("UPDATE products SET name='Brown eggs' WHERE product_id='SKU-003'")
+    await gate.republish_product_labels("SKU-003")
+    assert maps()[-1]["displays"][0]["name"] == "BROWN EGGS", "a rename reaches line 1"
+
+
+async def test_a_product_has_several_labels_and_several_places(database, monkeypatch):
+    """A product may have several labels (migration 019) and be in several
+    locations (migration 020). It is listed once, a price goes to each label and
+    each confirms on its own, and its places are set on the Locations page, not
+    by its labels."""
+    from app import auth, gate
+    from app.routers import labels, products
+
+    await database.execute(
+        "INSERT INTO location_levels(depth,name) VALUES(1,'Zone'),(2,'Aisle') ON CONFLICT DO NOTHING"
+    )
+    await database.execute(
+        """INSERT INTO locations(location_id,parent_id,name,depth) VALUES
+             ('T-HALL',NULL,'Test hall',1),
+             ('T-AISLE','T-HALL','Test aisle',2),
+             ('T-END','T-HALL','Test endcap',2)
+           ON CONFLICT DO NOTHING"""
+    )
+    sent = []
+
+    async def publish(topic, payload, **kwargs):
+        sent.append(topic)
+        return True
+
+    monkeypatch.setattr(bus, "publish", publish)
+    user = auth.CurrentUser("tester", "Test Manager", "manager", "tester@example.com")
+
+    # A new LCD label takes the next free id, and a second label on the same
+    # product is no longer refused.
+    new = await labels.register_label(labels.RegisterLabel(kind="lcd"), user)
+    assert new["label_id"].startswith("SHLF-") and new["label_id"] != "SHLF-001"
+    await labels.pair("SHLF-001", labels.PairBody(product_id="SKU-001"), user)
+    await labels.pair(new["label_id"], labels.PairBody(product_id="SKU-001"), user)
+
+    # Labels alone do not place it: it is in no location until it is put there.
+    where, params = products._where(None, [], [], [], "all", "unassigned")
+    assert "SKU-001" in [r["product_id"] for r in await database.fetch(
+        f"SELECT product_id FROM shelfiq_products WHERE {where}", *params)]
+
+    from app.routers import locations
+    for place in ("T-AISLE", "T-END"):
+        added = await locations.place_products(place, locations.PlaceProductsBody(product_ids=["SKU-001"]), user)
+        assert added["count"] == 1
+    again = await locations.place_products("T-END", locations.PlaceProductsBody(product_ids=["SKU-001"]), user)
+    assert again["count"] == 0, "placing it twice in one location adds nothing"
+
+    row = await database.fetchrow(
+        "SELECT label_count, place_count, label_ids, location_paths FROM shelfiq_products WHERE product_id='SKU-001'"
+    )
+    assert (row["label_count"], row["place_count"]) == (2, 2)
+    assert sorted(row["label_ids"]) == sorted(["SHLF-001", new["label_id"]])
+    assert list(row["location_paths"]) == ["Test hall › Test aisle", "Test hall › Test endcap"]
+    assert await database.fetchval("SELECT count(*) FROM shelfiq_products WHERE product_id='SKU-001'") == 1
+
+    detail = await products.get_product("SKU-001", user)
+    assert [l["label_id"] for l in detail["labels"]] == sorted(["SHLF-001", new["label_id"]])
+
+    # The Locations tree counts it in each place, and once for the hall.
+    tree = (await locations.list_locations(user))["tree"]
+    hall = next(n for n in tree if n["location_id"] == "T-HALL")
+    assert hall["descendant_products"] == 1 and "_products" not in hall
+    assert {c["location_id"]: c["product_count"] for c in hall["children"]} == {"T-AISLE": 1, "T-END": 1}
+
+    # Filtering on the hall finds it once; it is not "unassigned".
+    for location, expected in (("T-HALL", ["SKU-001"]), ("T-END", ["SKU-001"]), ("unassigned", [])):
+        where, params = products._where(None, [], [], [], "all", location)
+        found = [r["product_id"] for r in await database.fetch(
+            f"SELECT product_id FROM shelfiq_products WHERE {where}", *params)]
+        assert found == expected, location
+
+    # One price, one push per label; the activity row is pending until both confirm.
+    result = await gate.publish_price(
+        product_id="SKU-001", price=Decimal("10.90"), reason_tag="", approval="manager",
+        approved_by="tester", decision_id=None, agent_version=None,
+    )
+    assert len(result["label_push_ids"]) == 2
+    activity = "SELECT shelf_result, label_count FROM shelfiq_activity WHERE id=$1"
+    row = await database.fetchrow(activity, result["history_id"])
+    assert (row["shelf_result"], row["label_count"]) == ("pending", 2)
+    await database.execute("UPDATE label_pushes SET result='confirmed' WHERE id=$1", result["label_push_ids"][0])
+    assert (await database.fetchrow(activity, result["history_id"]))["shelf_result"] == "pending"
+    await database.execute("UPDATE label_pushes SET result='confirmed' WHERE id=$1", result["label_push_ids"][1])
+    assert (await database.fetchrow(activity, result["history_id"]))["shelf_result"] == "confirmed"
+
+    # A suggestion is listed once, with how many labels its price would reach.
+    await submit(proposal())
+    queue = await database.fetch("SELECT label_count FROM shelfiq_review_queue WHERE product_id='SKU-001'")
+    assert [r["label_count"] for r in queue] == [2]
+
+    # Unlinking one label leaves the other.
+    await labels.pair(new["label_id"], labels.PairBody(product_id=None), user)
+    assert await database.fetchval(
+        "SELECT label_ids FROM shelfiq_products WHERE product_id='SKU-001'") == ["SHLF-001"]
+
+    # Moving it from the hall to a place inside it is one step: it leaves the
+    # hall and lands in the aisle, where it already was, so only the hall goes.
+    await locations.place_products("T-HALL", locations.PlaceProductsBody(product_ids=["SKU-001"]), user)
+    assert await database.fetchval(
+        "SELECT place_count FROM shelfiq_products WHERE product_id='SKU-001'") == 3
+    await locations.move_product("T-HALL", "SKU-001", locations.MoveProductBody(to_location_id="T-AISLE"), user)
+    assert list(await database.fetchval(
+        "SELECT location_paths FROM shelfiq_products WHERE product_id='SKU-001'")) == [
+        "Test hall › Test aisle", "Test hall › Test endcap"]
+    import pytest
+    from fastapi import HTTPException
+    with pytest.raises(HTTPException):
+        await locations.move_product("T-HALL", "SKU-001", locations.MoveProductBody(to_location_id="T-END"), user)
+
+    # Taking it out of one place leaves the other; deleting that location
+    # takes it out of the last one.
+    await locations.remove_product("T-END", "SKU-001", user)
+    assert await database.fetchval(
+        "SELECT location_paths FROM shelfiq_products WHERE product_id='SKU-001'") == ["Test hall › Test aisle"]
+    impact = await locations.impact("T-HALL", user)
+    assert impact["products"] == 1
+    await database.execute("DELETE FROM locations WHERE location_id='T-HALL'")
+    assert await database.fetchval(
+        "SELECT place_count FROM shelfiq_products WHERE product_id='SKU-001'") == 0

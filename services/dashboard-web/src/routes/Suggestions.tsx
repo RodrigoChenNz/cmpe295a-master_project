@@ -16,12 +16,12 @@
 import { useCallback, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api, ApiError } from '../lib/api';
-import { countdown, money, pct, pctPlain, plural, isManagerRole } from '../lib/format';
+import { money, pctPlain, plural, isManagerRole } from '../lib/format';
 import { useDebounced, useResource } from '../lib/useStream';
 import { usePageChrome, useShell, useStreamEvents } from '../components/AppShell';
 import {
-  Button, CategoryPill, Confidence, EmptyState, ErrorState, Icon, Pagination,
-  SearchInput, SkeletonRows, StatusTag,
+  Button, CategoryPill, EmptyState, ErrorState, Icon, Pagination, ProductThumb,
+  SearchInput, SkeletonRows,
 } from '../components/ui';
 import s from './Suggestions.module.css';
 
@@ -41,6 +41,13 @@ export function Suggestions() {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [busyIds, setBusyIds] = useState<Set<string>>(new Set());
   const [bulkBusy, setBulkBusy] = useState(false);
+  /* A price the manager types on the row. Approving that row then approves at
+   * this price instead of the agent's (an override, recorded as one). */
+  const [counter, setCounter] = useState<Record<string, string>>({});
+  const counterFor = (id: string, proposed: string) => {
+    const typed = (counter[id] ?? '').trim();
+    return typed && typed !== proposed ? typed : undefined;
+  };
 
   const query = useDebounced(q);
 
@@ -106,20 +113,26 @@ export function Suggestions() {
     });
 
   const decide = useCallback(
-    async (id: string, action: 'approve' | 'reject', name: string) => {
+    async (id: string, action: 'approve' | 'reject', name: string, yours?: string) => {
       markBusy(id, true);
       try {
         if (action === 'approve') {
-          const result = await api.approve(id);
+          const result = await api.approve(id, yours);
           // The distinction that matters: approved and recorded, versus
           // actually on a shelf. Saying the second when only the first is true
           // is the one thing this screen must never do.
+          const at = yours ? `${money(result.final_price)} (your price)` : money(result.final_price);
           toast(
             result.published
-              ? `${name} is now ${money(result.final_price)} on the shelf.`
-              : `${name} approved at ${money(result.final_price)} — queued, the shelf network is down.`,
+              ? `${name} is now ${at} on the shelf.`
+              : `${name} approved at ${at} — queued, the shelf network is down.`,
             result.published ? 'ok' : 'bad',
           );
+          setCounter((prev) => {
+            const next = { ...prev };
+            delete next[id];
+            return next;
+          });
         } else {
           await api.reject(id);
           toast(`${name} rejected. The shelf keeps its current price.`);
@@ -160,10 +173,29 @@ export function Suggestions() {
       let failed: number;
       let firstError: string | undefined;
       if (action === 'approve') {
-        const result = await api.bulkApprove(ids);
-        done = result.counts.approved;
-        failed = result.counts.failed;
-        firstError = result.failed[0]?.error;
+        // Rows with a typed price are approved one by one at that price; the
+        // rest go in one request at the agent's numbers.
+        const byId = new Map(rows.map((r) => [r.decision_id, r]));
+        const typed = ids.filter((id) => counterFor(id, byId.get(id)?.proposed_price ?? ''));
+        const plain = ids.filter((id) => !typed.includes(id));
+        done = 0;
+        failed = 0;
+        for (const id of typed) {
+          try {
+            await api.approve(id, counterFor(id, byId.get(id)?.proposed_price ?? ''));
+            done += 1;
+          } catch (err) {
+            failed += 1;
+            firstError ??= err instanceof Error ? err.message : String(err);
+          }
+        }
+        if (plain.length) {
+          const result = await api.bulkApprove(plain);
+          done += result.counts.approved;
+          failed += result.counts.failed;
+          firstError ??= result.failed[0]?.error;
+        }
+        setCounter({});
       } else {
         const result = await api.bulkReject(ids);
         done = result.counts.rejected;
@@ -294,7 +326,7 @@ export function Suggestions() {
           body={
             query || direction !== 'any' || size !== 'any'
               ? 'Clear the filters to see the whole queue.'
-              : 'Every proposal the agent has made has been decided. New ones arrive as stock, sales and expiry change.'
+              : 'Everything the agent suggested has been decided and moved to the log. Ask for a fresh set with "Run store review now"; the nightly review files one too.'
           }
           actions={
             query || direction !== 'any' || size !== 'any' ? (
@@ -310,9 +342,12 @@ export function Suggestions() {
                 Clear filters
               </Button>
             ) : (
-              <Button variant="secondary" onClick={() => navigate('/activity')}>
-                See what was applied
-              </Button>
+              <>
+                <Button onClick={() => navigate('/commerce/agent')}>Run store review now</Button>
+                <Button variant="secondary" onClick={() => navigate('/activity')}>
+                  See what was applied
+                </Button>
+              </>
             )
           }
         />
@@ -335,8 +370,7 @@ export function Suggestions() {
                   <th className={`${s.th} ${s.right}`}>Suggested</th>
                   <th className={`${s.th} ${s.right}`}>Change</th>
                   <th className={s.th}>Why</th>
-                  <th className={s.th}>Confidence</th>
-                  <th className={s.th}>Lapses</th>
+                  <th className={`${s.th} ${s.right}`}>Your price</th>
                   <th className={s.thActions}>
                     <span className="srOnly">Decision</span>
                   </th>
@@ -346,7 +380,8 @@ export function Suggestions() {
                 {rows.map((row) => {
                   const open = () => navigate(`/suggestions/${row.decision_id}`);
                   const busy = busyIds.has(row.decision_id);
-                  const remaining = countdown(row.expires_at);
+                  const yours = counterFor(row.decision_id, row.proposed_price);
+                  const up = row.delta_pct >= 0;
                   return (
                     <tr
                       key={row.decision_id}
@@ -362,13 +397,15 @@ export function Suggestions() {
                       </td>
 
                       <td className={s.td} onClick={open}>
-                        <div className={s.product}>
-                          <span className={s.productName}>{row.name}</span>
-                          <span className={s.productMeta}>
-                            <CategoryPill category={row.category} />
-                            <span className={s.sku}>{row.sku ?? row.product_id}</span>
-                            {row.slot_code && <span className={s.sku}>{row.slot_code}</span>}
-                          </span>
+                        <div className={s.productRow}>
+                          <ProductThumb url={row.image_url} name={row.name} />
+                          <div className={s.product}>
+                            <span className={s.productName}>{row.name}</span>
+                            <span className={s.productMeta}>
+                              <CategoryPill category={row.category} />
+                              <span className={s.sku}>{row.sku ?? row.product_id}</span>
+                            </span>
+                          </div>
                         </div>
                       </td>
 
@@ -381,8 +418,13 @@ export function Suggestions() {
                       </td>
 
                       <td className={`${s.td} ${s.right}`} onClick={open}>
-                        <span className={s.pct} data-dir={row.delta_pct < 0 ? 'down' : 'up'}>
-                          {pct(row.delta_pct)}
+                        {/* One rule for colour everywhere: green and ▲ when the
+                            price goes up (more margin per unit), red and ▼ when
+                            it comes down (a markdown). Never a judgement. */}
+                        <span className={s.pct} data-dir={up ? 'up' : 'down'}>
+                          <span aria-hidden="true">{up ? '▲' : '▼'}</span>{' '}
+                          {Math.abs(row.delta_pct).toFixed(1)}%
+                          <span className="srOnly">{up ? 'price up' : 'price down'}</span>
                         </span>
                         {/* Out of band is why a human is looking at this row at
                             all, so it is stated on the row rather than only in
@@ -394,35 +436,30 @@ export function Suggestions() {
                         )}
                       </td>
 
-                      <td className={`${s.td} ${s.why}`} onClick={open}>
-                        <span className={s.whyText}>{row.why.text}</span>
-                        {row.why.source === 'composed' && (
-                          <span
-                            className={s.whyComposed}
-                            title="The agent sent a short reason tag, not this sentence. The dashboard composed it from the tag, the explanation vector and the product's own figures."
-                          >
-                            composed by the dashboard
-                          </span>
-                        )}
+                      <td className={`${s.td} ${s.why}`} onClick={open} title="Open for the full breakdown">
+                        <span className={s.whyText}>{row.headline ?? row.reason_tag}</span>
                         {row.explanation_missing && (
-                          <span className={s.noExplanation}>
-                            No explanation arrived for this proposal
-                          </span>
+                          <span className={s.noExplanation}>No explanation arrived yet</span>
                         )}
                       </td>
 
-                      <td className={s.td} onClick={open}>
-                        <Confidence
-                          value={row.agent_confidence}
-                          reported={row.confidence_reported}
-                        />
-                      </td>
-
-                      <td className={s.td} onClick={open}>
-                        {remaining ? (
-                          <span className={s.lapses}>in {remaining}</span>
+                      <td className={`${s.td} ${s.right} ${s.counterCell}`}>
+                        {canDecide ? (
+                          <span className={s.counterField} data-set={yours ? 'yes' : undefined}>
+                            <span className={s.currency}>$</span>
+                            <input
+                              className={s.counter}
+                              inputMode="decimal"
+                              placeholder={row.proposed_price}
+                              value={counter[row.decision_id] ?? ''}
+                              aria-label={`Your price for ${row.name}; leave empty to take ${money(row.proposed_price)}`}
+                              onChange={(e) =>
+                                setCounter((prev) => ({ ...prev, [row.decision_id]: e.target.value }))
+                              }
+                            />
+                          </span>
                         ) : (
-                          <StatusTag status="expired" />
+                          <span className={s.sku}>—</span>
                         )}
                       </td>
 
@@ -443,10 +480,10 @@ export function Suggestions() {
                           <button
                             type="button"
                             className={s.approve}
-                            title={`Approve ${row.name} at ${money(row.proposed_price)}`}
-                            aria-label={`Approve ${row.name} at ${money(row.proposed_price)}`}
+                            title={`Approve ${row.name} at ${money(yours ?? row.proposed_price)}${yours ? ' (your price)' : ''}`}
+                            aria-label={`Approve ${row.name} at ${money(yours ?? row.proposed_price)}${yours ? ', your price' : ''}`}
                             disabled={busy || !canDecide}
-                            onClick={() => decide(row.decision_id, 'approve', row.name)}
+                            onClick={() => decide(row.decision_id, 'approve', row.name, yours)}
                           >
                             {busy ? <span className={s.rowSpinner} /> : <Icon.check />}
                           </button>
@@ -474,9 +511,12 @@ export function Suggestions() {
       )}
 
       <p className={s.foot}>
-        A suggestion that lapses undecided changes nothing — the shelf keeps the
-        price it has. Margin and band checks still apply to a price you type
-        yourself.
+        <span className={s.legendUp}>▲ green</span>: the price goes up (more margin per unit).{' '}
+        <span className={s.legendDown}>▼ red</span>: the price comes down (a markdown).
+        Suggestions wait until you decide; the shelf keeps its price meanwhile. A
+        price typed under &ldquo;Your price&rdquo; is approved instead of the
+        agent&rsquo;s number, recorded as your override, and still checked against
+        the band.
       </p>
     </>
   );
