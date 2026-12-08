@@ -156,15 +156,37 @@ INSERT INTO product_fields (product_id, pack, values) VALUES
   ('SKU-025', 'clothing', '{"season": "AW26"}'::jsonb),
   ('SKU-026', 'clothing', '{"season": "AW26"}'::jsonb);
 
--- ── Shelf labels ────────────────────────────────────────────────────────────
--- The two 16x2 LCDs on the ESP32 board (edge/esp32-lcd); e-ink tags are adopted
--- from the console when a board is present. Offline until the device reports.
-INSERT INTO shelf_labels (label_id, kind, product_id, slot_code, status,
-                          last_seen_at, rssi_dbm, battery_pct, firmware, paired_at) VALUES
-  ('SHLF-0142', 'lcd', 'SKU-001', 'A3-04', 'offline', NULL, NULL, NULL, NULL, now() - interval '2592000 seconds'),
-  ('SHLF-0121', 'lcd', 'SKU-003', 'A2-11', 'offline', NULL, NULL, NULL, NULL, now() - interval '2592000 seconds');
+-- ── Product pictures ────────────────────────────────────────────────────────
+UPDATE products p SET image_url = v.image_url FROM (VALUES
+  ('SKU-001', '/static/products/SKU-001.svg?v=7747ed35'),
+  ('SKU-002', '/static/products/SKU-002.svg?v=90b2d560'),
+  ('SKU-003', '/static/products/SKU-003.svg?v=41976314'),
+  ('SKU-004', '/static/products/SKU-004.svg?v=b46de7c8'),
+  ('SKU-005', '/static/products/SKU-005.svg?v=714ca64e'),
+  ('SKU-006', '/static/products/SKU-006.svg?v=47014340'),
+  ('SKU-007', '/static/products/SKU-007.svg?v=8e065371'),
+  ('SKU-008', '/static/products/SKU-008.svg?v=93220fdc'),
+  ('SKU-009', '/static/products/SKU-009.svg?v=ed50a5d1'),
+  ('SKU-010', '/static/products/SKU-010.svg?v=c0f575fb'),
+  ('SKU-011', '/static/products/SKU-011.svg?v=e2ebab03'),
+  ('SKU-012', '/static/products/SKU-012.svg?v=79163243'),
+  ('SKU-013', '/static/products/SKU-013.svg?v=60ccfd33'),
+  ('SKU-014', '/static/products/SKU-014.svg?v=50e09b3b'),
+  ('SKU-015', '/static/products/SKU-015.svg?v=2ee74f42'),
+  ('SKU-016', '/static/products/SKU-016.svg?v=45260675'),
+  ('SKU-017', '/static/products/SKU-017.svg?v=2035a8b0'),
+  ('SKU-018', '/static/products/SKU-018.svg?v=efc538ca'),
+  ('SKU-019', '/static/products/SKU-019.svg?v=e9712694'),
+  ('SKU-020', '/static/products/SKU-020.svg?v=852ffb78'),
+  ('SKU-021', '/static/products/SKU-021.svg?v=97edd0ea'),
+  ('SKU-022', '/static/products/SKU-022.svg?v=979904ae'),
+  ('SKU-023', '/static/products/SKU-023.svg?v=f3e50f14'),
+  ('SKU-024', '/static/products/SKU-024.svg?v=0c432c96'),
+  ('SKU-025', '/static/products/SKU-025.svg?v=057d7975'),
+  ('SKU-026', '/static/products/SKU-026.svg?v=61653c3e')
+) AS v(product_id, image_url) WHERE p.product_id = v.product_id;
 
--- Products live where their label hangs; unlabelled ones stay unassigned.
+-- Two products are placed in a bay; the rest are in no location yet.
 UPDATE products p SET location_id = v.location_id FROM (VALUES
   ('SKU-001', 'bay-a-3'),
   ('SKU-003', 'bay-a-2')
@@ -386,10 +408,6 @@ INSERT INTO price_history (product_id, price, currency, decision_id, reason_tag,
   ('SKU-015', 449.00, 'USD', '33d0ee91-1242-4dbf-ba93-68beaed70256', 'Markdown', 'manager', 'rchen', 'stub-0.1', now() - interval '81298 seconds'),
   ('SKU-001', 3.49, 'USD', '4e919b26-1698-4701-9936-534ed264fbfb', 'Demand up', 'manager', 'rchen', 'stub-0.1', now() - interval '86688 seconds');
 
-INSERT INTO label_pushes (label_id, product_id, decision_id, price, line1, line2, result, published_at, settled_at) VALUES
-  ('SHLF-0121', 'SKU-003', 'b664aeeb-a5c6-4120-bd91-ebddfa18eff2', 5.99, 'EGGS FREERANGE', '$5.99', 'confirmed', now() - interval '9891 seconds', now() - interval '9884 seconds'),
-  ('SHLF-0142', 'SKU-001', '4e919b26-1698-4701-9936-534ed264fbfb', 3.49, 'MILK ORGANIC 1L', '$3.49', 'confirmed', now() - interval '86686 seconds', now() - interval '86679 seconds');
-
 -- ── SHAP explanations ───────────────────────────────────────────────────────
 -- base_value + sum(shap) = proposed_price exactly. Additivity is the one
 -- property the explanation panel depends on, so it is enforced here too.
@@ -457,52 +475,52 @@ INSERT INTO agent_audit_log (event_type, product_id, decision_id, actor, detail,
   ('agent_started', NULL, NULL, 'stub-0.1', '{}'::jsonb, now() - interval '2592000 seconds'),
   ('proposal_received', 'SKU-010', 'dd2cc08d-8a13-4bfc-8606-38636a22611a', 'stub-0.1', '{}'::jsonb, now() - interval '649 seconds'),
   ('proposal_approved', 'SKU-010', 'dd2cc08d-8a13-4bfc-8606-38636a22611a', 'rchen', '{"final_price": 2.79}'::jsonb, now() - interval '169 seconds'),
-  ('price_published', 'SKU-010', 'dd2cc08d-8a13-4bfc-8606-38636a22611a', 'rchen', '{"label_id": "SHLF-0147"}'::jsonb, now() - interval '167 seconds'),
+  ('price_published', 'SKU-010', 'dd2cc08d-8a13-4bfc-8606-38636a22611a', 'rchen', '{}'::jsonb, now() - interval '167 seconds'),
   ('proposal_received', 'SKU-006', 'db4e1470-eb4a-412b-9629-030e3dbfc475', 'stub-0.1', '{}'::jsonb, now() - interval '1318 seconds'),
   ('proposal_overridden', 'SKU-006', 'db4e1470-eb4a-412b-9629-030e3dbfc475', 'rchen', '{"final_price": 3.65}'::jsonb, now() - interval '838 seconds'),
-  ('price_published', 'SKU-006', 'db4e1470-eb4a-412b-9629-030e3dbfc475', 'rchen', '{"label_id": "SHLF-0117"}'::jsonb, now() - interval '836 seconds'),
+  ('price_published', 'SKU-006', 'db4e1470-eb4a-412b-9629-030e3dbfc475', 'rchen', '{}'::jsonb, now() - interval '836 seconds'),
   ('proposal_received', 'SKU-022', 'f5a50f6f-9356-45e9-be5e-bf6b8081a853', 'stub-0.1', '{}'::jsonb, now() - interval '3020 seconds'),
   ('proposal_approved', 'SKU-022', 'f5a50f6f-9356-45e9-be5e-bf6b8081a853', 'rchen', '{"final_price": 44.50}'::jsonb, now() - interval '2540 seconds'),
-  ('price_published', 'SKU-022', 'f5a50f6f-9356-45e9-be5e-bf6b8081a853', 'rchen', '{"label_id": "SHLF-0306"}'::jsonb, now() - interval '2538 seconds'),
+  ('price_published', 'SKU-022', 'f5a50f6f-9356-45e9-be5e-bf6b8081a853', 'rchen', '{}'::jsonb, now() - interval '2538 seconds'),
   ('proposal_received', 'SKU-010', '03fd7036-2e70-4029-8f6b-9e590335cdb3', 'stub-0.1', '{}'::jsonb, now() - interval '6725 seconds'),
   ('proposal_approved', 'SKU-010', '03fd7036-2e70-4029-8f6b-9e590335cdb3', 'rchen', '{"final_price": 2.95}'::jsonb, now() - interval '6245 seconds'),
-  ('price_published', 'SKU-010', '03fd7036-2e70-4029-8f6b-9e590335cdb3', 'rchen', '{"label_id": "SHLF-0147"}'::jsonb, now() - interval '6243 seconds'),
+  ('price_published', 'SKU-010', '03fd7036-2e70-4029-8f6b-9e590335cdb3', 'rchen', '{}'::jsonb, now() - interval '6243 seconds'),
   ('proposal_received', 'SKU-018', '778cc491-dbc5-444f-839e-5c8f2e9be372', 'stub-0.1', '{}'::jsonb, now() - interval '7662 seconds'),
   ('proposal_approved', 'SKU-018', '778cc491-dbc5-444f-839e-5c8f2e9be372', 'rchen', '{"final_price": 34.50}'::jsonb, now() - interval '7182 seconds'),
-  ('price_published', 'SKU-018', '778cc491-dbc5-444f-839e-5c8f2e9be372', 'rchen', '{"label_id": "SHLF-0221"}'::jsonb, now() - interval '7180 seconds'),
+  ('price_published', 'SKU-018', '778cc491-dbc5-444f-839e-5c8f2e9be372', 'rchen', '{}'::jsonb, now() - interval '7180 seconds'),
   ('proposal_received', 'SKU-004', 'dee59ca7-3772-4ae4-aa2a-831d60acddda', 'stub-0.1', '{}'::jsonb, now() - interval '8688 seconds'),
   ('proposal_approved', 'SKU-004', 'dee59ca7-3772-4ae4-aa2a-831d60acddda', 'rchen', '{"final_price": 2.79}'::jsonb, now() - interval '8208 seconds'),
-  ('price_published', 'SKU-004', 'dee59ca7-3772-4ae4-aa2a-831d60acddda', 'rchen', '{"label_id": "SHLF-0134"}'::jsonb, now() - interval '8206 seconds'),
+  ('price_published', 'SKU-004', 'dee59ca7-3772-4ae4-aa2a-831d60acddda', 'rchen', '{}'::jsonb, now() - interval '8206 seconds'),
   ('proposal_received', 'SKU-003', 'b664aeeb-a5c6-4120-bd91-ebddfa18eff2', 'stub-0.1', '{}'::jsonb, now() - interval '10373 seconds'),
   ('proposal_approved', 'SKU-003', 'b664aeeb-a5c6-4120-bd91-ebddfa18eff2', 'rchen', '{"final_price": 5.99}'::jsonb, now() - interval '9893 seconds'),
-  ('price_published', 'SKU-003', 'b664aeeb-a5c6-4120-bd91-ebddfa18eff2', 'rchen', '{"label_id": "SHLF-0121"}'::jsonb, now() - interval '9891 seconds'),
+  ('price_published', 'SKU-003', 'b664aeeb-a5c6-4120-bd91-ebddfa18eff2', 'rchen', '{}'::jsonb, now() - interval '9891 seconds'),
   ('proposal_received', 'SKU-024', '2048f4a2-33b3-4f94-89df-2144c49a8c86', 'stub-0.1', '{}'::jsonb, now() - interval '12691 seconds'),
   ('proposal_overridden', 'SKU-024', '2048f4a2-33b3-4f94-89df-2144c49a8c86', 'rchen', '{"final_price": 159.00}'::jsonb, now() - interval '12211 seconds'),
-  ('price_published', 'SKU-024', '2048f4a2-33b3-4f94-89df-2144c49a8c86', 'rchen', '{"label_id": "SHLF-0313"}'::jsonb, now() - interval '12209 seconds'),
+  ('price_published', 'SKU-024', '2048f4a2-33b3-4f94-89df-2144c49a8c86', 'rchen', '{}'::jsonb, now() - interval '12209 seconds'),
   ('proposal_received', 'SKU-008', '5e07f56c-0051-4ea5-a88a-7409d6b95fa8', 'stub-0.1', '{}'::jsonb, now() - interval '15016 seconds'),
   ('proposal_overridden', 'SKU-008', '5e07f56c-0051-4ea5-a88a-7409d6b95fa8', 'rchen', '{"final_price": 2.49}'::jsonb, now() - interval '14536 seconds'),
-  ('price_published', 'SKU-008', '5e07f56c-0051-4ea5-a88a-7409d6b95fa8', 'rchen', '{"label_id": "SHLF-0129"}'::jsonb, now() - interval '14534 seconds'),
+  ('price_published', 'SKU-008', '5e07f56c-0051-4ea5-a88a-7409d6b95fa8', 'rchen', '{}'::jsonb, now() - interval '14534 seconds'),
   ('proposal_received', 'SKU-011', '8248b985-a822-4960-83b0-1c3b7aef1846', 'stub-0.1', '{}'::jsonb, now() - interval '16901 seconds'),
   ('proposal_approved', 'SKU-011', '8248b985-a822-4960-83b0-1c3b7aef1846', 'rchen', '{"final_price": 1.95}'::jsonb, now() - interval '16421 seconds'),
-  ('price_published', 'SKU-011', '8248b985-a822-4960-83b0-1c3b7aef1846', 'rchen', '{"label_id": "SHLF-0166"}'::jsonb, now() - interval '16419 seconds'),
+  ('price_published', 'SKU-011', '8248b985-a822-4960-83b0-1c3b7aef1846', 'rchen', '{}'::jsonb, now() - interval '16419 seconds'),
   ('proposal_received', 'SKU-025', 'd4c8b1e9-4025-46fa-a9b8-947455f93baf', 'stub-0.1', '{}'::jsonb, now() - interval '68645 seconds'),
   ('proposal_approved', 'SKU-025', 'd4c8b1e9-4025-46fa-a9b8-947455f93baf', 'rchen', '{"final_price": 54.99}'::jsonb, now() - interval '68165 seconds'),
-  ('price_published', 'SKU-025', 'd4c8b1e9-4025-46fa-a9b8-947455f93baf', 'rchen', '{"label_id": "SHLF-0317"}'::jsonb, now() - interval '68163 seconds'),
+  ('price_published', 'SKU-025', 'd4c8b1e9-4025-46fa-a9b8-947455f93baf', 'rchen', '{}'::jsonb, now() - interval '68163 seconds'),
   ('proposal_received', 'SKU-009', '64bf31b2-3e45-4c57-b641-846beaf8aff5', 'stub-0.1', '{}'::jsonb, now() - interval '71889 seconds'),
   ('proposal_approved', 'SKU-009', '64bf31b2-3e45-4c57-b641-846beaf8aff5', 'rchen', '{"final_price": 3.15}'::jsonb, now() - interval '71409 seconds'),
-  ('price_published', 'SKU-009', '64bf31b2-3e45-4c57-b641-846beaf8aff5', 'rchen', '{"label_id": "SHLF-0102"}'::jsonb, now() - interval '71407 seconds'),
+  ('price_published', 'SKU-009', '64bf31b2-3e45-4c57-b641-846beaf8aff5', 'rchen', '{}'::jsonb, now() - interval '71407 seconds'),
   ('proposal_received', 'SKU-002', '7c6818df-2f7e-48be-8329-cfe926107b8d', 'stub-0.1', '{}'::jsonb, now() - interval '73977 seconds'),
   ('proposal_overridden', 'SKU-002', '7c6818df-2f7e-48be-8329-cfe926107b8d', 'rchen', '{"final_price": 4.25}'::jsonb, now() - interval '73497 seconds'),
-  ('price_published', 'SKU-002', '7c6818df-2f7e-48be-8329-cfe926107b8d', 'rchen', '{"label_id": "SHLF-0108"}'::jsonb, now() - interval '73495 seconds'),
+  ('price_published', 'SKU-002', '7c6818df-2f7e-48be-8329-cfe926107b8d', 'rchen', '{}'::jsonb, now() - interval '73495 seconds'),
   ('proposal_received', 'SKU-005', '0b424432-131f-482f-be19-c347fd162578', 'stub-0.1', '{}'::jsonb, now() - interval '79823 seconds'),
   ('proposal_approved', 'SKU-005', '0b424432-131f-482f-be19-c347fd162578', 'rchen', '{"final_price": 12.50}'::jsonb, now() - interval '79343 seconds'),
-  ('price_published', 'SKU-005', '0b424432-131f-482f-be19-c347fd162578', 'rchen', '{"label_id": "SHLF-0090"}'::jsonb, now() - interval '79341 seconds'),
+  ('price_published', 'SKU-005', '0b424432-131f-482f-be19-c347fd162578', 'rchen', '{}'::jsonb, now() - interval '79341 seconds'),
   ('proposal_received', 'SKU-015', '33d0ee91-1242-4dbf-ba93-68beaed70256', 'stub-0.1', '{}'::jsonb, now() - interval '81778 seconds'),
   ('proposal_approved', 'SKU-015', '33d0ee91-1242-4dbf-ba93-68beaed70256', 'rchen', '{"final_price": 449.00}'::jsonb, now() - interval '81298 seconds'),
-  ('price_published', 'SKU-015', '33d0ee91-1242-4dbf-ba93-68beaed70256', 'rchen', '{"label_id": "SHLF-0210"}'::jsonb, now() - interval '81296 seconds'),
+  ('price_published', 'SKU-015', '33d0ee91-1242-4dbf-ba93-68beaed70256', 'rchen', '{}'::jsonb, now() - interval '81296 seconds'),
   ('proposal_received', 'SKU-001', '4e919b26-1698-4701-9936-534ed264fbfb', 'stub-0.1', '{}'::jsonb, now() - interval '87168 seconds'),
   ('proposal_approved', 'SKU-001', '4e919b26-1698-4701-9936-534ed264fbfb', 'rchen', '{"final_price": 3.49}'::jsonb, now() - interval '86688 seconds'),
-  ('price_published', 'SKU-001', '4e919b26-1698-4701-9936-534ed264fbfb', 'rchen', '{"label_id": "SHLF-0142"}'::jsonb, now() - interval '86686 seconds'),
+  ('price_published', 'SKU-001', '4e919b26-1698-4701-9936-534ed264fbfb', 'rchen', '{}'::jsonb, now() - interval '86686 seconds'),
   ('proposal_received', 'SKU-001', 'f96340bf-4b55-43ae-90c7-4d1a8fa0892f', 'stub-0.1', '{}'::jsonb, now() - interval '300 seconds'),
   ('proposal_received', 'SKU-002', '34ff767c-8bc9-47bf-85d0-2c38b023fabd', 'stub-0.1', '{}'::jsonb, now() - interval '480 seconds'),
   ('proposal_received', 'SKU-003', '158a095d-8c0d-4a05-8359-0a0f3134cce1', 'stub-0.1', '{}'::jsonb, now() - interval '660 seconds'),

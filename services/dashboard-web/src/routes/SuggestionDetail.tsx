@@ -242,7 +242,6 @@ export function SuggestionDetail() {
               {sug.label_id ? (
                 <span className={s.labelFact}>
                   <span className={s.mono}>{sug.label_id}</span>
-                  {sug.slot_code && <span className={s.mono}>· {sug.slot_code}</span>}
                   {sug.label_count > 1 && (
                     <span className={s.noLabel}>+{sug.label_count - 1} more</span>
                   )}
@@ -265,7 +264,6 @@ export function SuggestionDetail() {
                 price={sug.proposed_price}
                 was={wasPrice}
                 brand={sug.brand}
-                slot={sug.slot_code}
                 size="sm"
                 caption="Will be published on approve"
               />

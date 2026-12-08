@@ -83,7 +83,7 @@ export interface Meta {
     labels_failed: number;
     labels_offline: number;
     out_of_stock: number;
-    /** Products with no label at a shelf position yet. */
+    /** Products not in any location yet. */
     unassigned_products: number;
     products: number;
     locations: number;
@@ -147,18 +147,27 @@ export interface Product {
   label_kind: LabelKind | null;
   label_status: LabelStatus | null;
   slot_code: string | null;
-  /** The first place one of its labels hangs. A product is wherever its
-   *  labels are; `location_paths` lists every place. */
+  /** Its first place, by path. A product is placed on the Locations page and
+   *  may be in several places; `locations` lists them all. */
   location_id: string | null;
   location_path: string | null;
   dead_stock_risk: number | null;
   predicted_sellby: string | null;
   label_count: number;
-  /** Labels that hang somewhere (have a shelf position). */
+  /** Labels that have a shelf position (not used to place the product). */
   placed_count: number;
   label_ids: string[];
   labels: ProductLabelRef[];
+  /** Every place it is in, by path; empty when it is in no location. */
   location_paths: string[];
+  place_count: number;
+  locations: ProductPlace[];
+}
+
+/** One of the locations a product is in. */
+export interface ProductPlace {
+  location_id: string;
+  path: string;
 }
 
 /** One of a product's labels, as the product list carries it. */
@@ -576,8 +585,8 @@ export interface LocationNode {
   /** Slots anywhere beneath it — what a person means by a branch's count. */
   descendant_slots: number;
   descendant_filled: number;
-  /** Products with a label in this node's positions, and in it plus
-   *  everything beneath it (each product once). */
+  /** Products placed in this node, and in it plus everything beneath it
+   *  (each product once). */
   product_count: number;
   descendant_products: number;
   path: string;
@@ -621,7 +630,7 @@ export interface LocationImpact {
   slots: number;
   labels: number;
   paired_labels: number;
-  /** Products whose labels hang in the subtree; those labels lose their position. */
+  /** Products placed in the subtree; deleting takes them out of it. */
   products: number;
   label_ids: string[];
 }

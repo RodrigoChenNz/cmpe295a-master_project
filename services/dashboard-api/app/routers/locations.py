@@ -210,13 +210,12 @@ async def list_locations(
              ) sl ON TRUE
             ORDER BY l.sort_order, l.name"""
     )
-    # A product is wherever its labels hang (migration 019), so it can be in
-    # several locations; counted once per location and once per branch.
+    # A product is placed here on the Locations page, and may be in several
+    # locations (migration 020); counted once per location and once per branch.
     placed = await db.fetch(
-        """SELECT DISTINCT s.location_id, lab.product_id
-             FROM shelf_labels lab
-             JOIN location_slots s ON s.slot_code = lab.slot_code
-             JOIN products p ON p.product_id = lab.product_id AND p.archived_at IS NULL"""
+        """SELECT pl.location_id, pl.product_id
+             FROM product_locations pl
+             JOIN products p ON p.product_id = pl.product_id AND p.archived_at IS NULL"""
     )
     products_at: dict[str, set[str]] = {}
     for r in placed:
@@ -249,8 +248,8 @@ async def list_locations(
             children = nest(node["location_id"], path)
             own = products_at.get(node["location_id"], set())
             node["product_count"] = len(own)
-            # The branch's products as a set, so one product with labels in two
-            # of its bays counts once. Not sent: _clean drops private keys.
+            # The branch's products as a set, so one product placed in two of
+            # its bays counts once. Not sent: _clean drops private keys.
             node["_products"] = own.union(*(c["_products"] for c in children))
             # A zone's own slot_count is 0, and rendering that beside "Grocery
             # hall" reads as an empty zone. The rolled-up figure is the one a
@@ -421,12 +420,10 @@ async def impact(
                                         WHERE location_id IN
                                               (SELECT location_id FROM sub)))
                                                                     AS paired_labels,
-               (SELECT count(DISTINCT l.product_id) FROM shelf_labels l
-                  JOIN products p ON p.product_id = l.product_id
+               (SELECT count(DISTINCT pl.product_id) FROM product_locations pl
+                  JOIN products p ON p.product_id = pl.product_id
                  WHERE p.archived_at IS NULL
-                   AND l.slot_code IN (SELECT slot_code FROM location_slots
-                                        WHERE location_id IN
-                                              (SELECT location_id FROM sub)))
+                   AND pl.location_id IN (SELECT location_id FROM sub))
                                                                     AS products
         """,
         location_id,
@@ -756,17 +753,15 @@ async def delete_location(
             if node is None:
                 raise HTTPException(status.HTTP_404_NOT_FOUND, "No such location.")
 
-            # Products are not deleted with the location. Their labels here
-            # lose their position (ON DELETE SET NULL); these are the products
-            # those labels show.
+            # Products are not deleted with the location: they are only taken
+            # out of it (product_locations is ON DELETE CASCADE). A product
+            # placed somewhere else too stays there.
             product_count = await conn.fetchval(
                 _DESCENDANTS
-                + """SELECT count(DISTINCT l.product_id) FROM shelf_labels l
-                       JOIN products p ON p.product_id = l.product_id
+                + """SELECT count(DISTINCT pl.product_id) FROM product_locations pl
+                       JOIN products p ON p.product_id = pl.product_id
                       WHERE p.archived_at IS NULL
-                        AND l.slot_code IN (SELECT slot_code FROM location_slots
-                                             WHERE location_id IN
-                                                   (SELECT location_id FROM sub))""",
+                        AND pl.location_id IN (SELECT location_id FROM sub)""",
                 location_id,
             )
 
@@ -800,8 +795,9 @@ async def delete_location(
                     f"under it, {slot_count} "
                     f"{'position' if slot_count == 1 else 'positions'}, takes "
                     f"the position off {label_count} "
-                    f"{'label' if label_count == 1 else 'labels'}, which show "
-                    f"{product_count} {'product' if product_count == 1 else 'products'}. "
+                    f"{'label' if label_count == 1 else 'labels'} and takes "
+                    f"{product_count} {'product' if product_count == 1 else 'products'} "
+                    "out of it. "
                     "Confirm those numbers to proceed.",
                 )
             if (expect_slots, expect_labels, expect_products) != (
@@ -845,3 +841,112 @@ async def delete_location(
         "labels_cleared": cleared,
         "by": user.username,
     }
+
+
+class PlaceProductsBody(BaseModel):
+    product_ids: list[str] = Field(min_length=1, max_length=500)
+
+
+@router.post("/{location_id}/products")
+async def place_products(
+    location_id: str,
+    body: PlaceProductsBody,
+    user: Annotated[auth.CurrentUser, Depends(auth.require_editor)],
+) -> dict:
+    """Put products in this location. A product may be in several places, so
+    this adds a place and never moves the product out of another one. Any
+    level works: a product can be "in Aisle A" before anyone knows the bay."""
+    exists = await db.fetchval(
+        "SELECT EXISTS (SELECT 1 FROM locations WHERE location_id = $1)", location_id
+    )
+    if not exists:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "No such location.")
+    rows = await db.fetch(
+        """INSERT INTO product_locations (product_id, location_id, added_by)
+           SELECT p.product_id, $2, $3 FROM products p
+            WHERE p.product_id = ANY($1) AND p.archived_at IS NULL
+           ON CONFLICT DO NOTHING
+           RETURNING product_id""",
+        body.product_ids,
+        location_id,
+        user.username,
+    )
+    ids = [r["product_id"] for r in rows]
+    if ids:
+        bus.emit("products", changed=ids, action="located")
+        bus.emit("locations", action="products")
+    return {"added": ids, "count": len(ids)}
+
+
+@router.delete("/{location_id}/products/{product_id}")
+async def remove_product(
+    location_id: str,
+    product_id: str,
+    _user: Annotated[auth.CurrentUser, Depends(auth.require_editor)],
+) -> dict:
+    """Take a product out of this one location. Its other places, and its
+    labels, are not touched."""
+    removed = await db.fetchval(
+        """DELETE FROM product_locations
+            WHERE location_id = $1 AND product_id = $2
+           RETURNING product_id""",
+        location_id,
+        product_id,
+    )
+    if removed is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "That product is not in this location.")
+    bus.emit("products", changed=[product_id], action="located")
+    bus.emit("locations", action="products")
+    return {"removed": product_id}
+
+
+class MoveProductBody(BaseModel):
+    to_location_id: str = Field(min_length=1, max_length=60)
+
+
+@router.post("/{location_id}/products/{product_id}/move")
+async def move_product(
+    location_id: str,
+    product_id: str,
+    body: MoveProductBody,
+    user: Annotated[auth.CurrentUser, Depends(auth.require_editor)],
+) -> dict:
+    """Move a product from this location to another, in one step: how a
+    product placed in an aisle gets its bay. Its other places are not
+    touched. If it is already in the target too, this only takes it out of
+    here."""
+    async with db.pool().acquire() as conn:
+        async with conn.transaction():
+            here = await conn.fetchval(
+                """SELECT 1 FROM product_locations
+                    WHERE location_id = $1 AND product_id = $2 FOR UPDATE""",
+                location_id,
+                product_id,
+            )
+            if here is None:
+                raise HTTPException(
+                    status.HTTP_404_NOT_FOUND, "That product is not in this location."
+                )
+            if body.to_location_id == location_id:
+                return {"moved": product_id, "to": location_id}
+            exists = await conn.fetchval(
+                "SELECT EXISTS (SELECT 1 FROM locations WHERE location_id = $1)",
+                body.to_location_id,
+            )
+            if not exists:
+                raise HTTPException(status.HTTP_404_NOT_FOUND, "No such location to move it to.")
+            await conn.execute(
+                """INSERT INTO product_locations (product_id, location_id, added_by)
+                   VALUES ($1, $2, $3) ON CONFLICT DO NOTHING""",
+                product_id,
+                body.to_location_id,
+                user.username,
+            )
+            await conn.execute(
+                "DELETE FROM product_locations WHERE location_id = $1 AND product_id = $2",
+                location_id,
+                product_id,
+            )
+    bus.emit("products", changed=[product_id], action="located")
+    bus.emit("locations", action="products")
+    return {"moved": product_id, "to": body.to_location_id}

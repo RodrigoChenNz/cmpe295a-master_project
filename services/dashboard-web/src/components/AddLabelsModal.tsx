@@ -9,7 +9,7 @@
  *
  * A tag becomes either the next new label, or an existing label with no tag
  * behind it (one whose tag broke, or one of the demo's), which keeps that
- * label's product, position and history.
+ * label's product and history.
  *
  * Opened from a product's page ("Link a label" → "Set up a new e-ink tag"),
  * `product` is fixed: every tag set up here shows that product.
@@ -56,7 +56,6 @@ export function AddLabelsModal({
   const [selected, setSelected] = useState<string | null>(null);
   const [target, setTarget] = useState('');   // '' = a new label, else a tagless label's id
   const [productId, setProductId] = useState('');
-  const [slot, setSlot] = useState('');
 
   useStreamEvents(['pairing', 'labels'], state.reload);
 
@@ -110,7 +109,6 @@ export function AddLabelsModal({
         if (target) body.label_id = target;
         const forProduct = product?.product_id ?? productId;
         if (forProduct) body.product_id = forProduct;
-        if (slot.trim()) body.slot_code = slot.trim().toUpperCase();
         const result = await api.adoptTag(body);
         toast(
           product
@@ -121,7 +119,6 @@ export function AddLabelsModal({
         setSelected(null);
         setTarget('');
         setProductId('');
-        setSlot('');
       },
       'Could not set up that tag.',
     );
@@ -257,7 +254,6 @@ export function AddLabelsModal({
             {takeover && (
               <span className={s.hint}>
                 Keeps {takeover.label_id}&rsquo;s history
-                {takeover.slot_code ? ` and position ${takeover.slot_code}` : ''}
                 {product
                   ? `. It shows ${product.name} from now on.`
                   : takeover.product_name
@@ -292,18 +288,6 @@ export function AddLabelsModal({
                 </select>
               </>
             )}
-
-            <label className={s.label} htmlFor="adopt-slot">
-              Shelf position <span className={s.optional}>optional</span>
-            </label>
-            <input
-              id="adopt-slot"
-              className={`field ${s.input} ${s.mono}`}
-              value={slot}
-              placeholder={takeover?.slot_code ?? 'A3-04'}
-              onChange={(e) => setSlot(e.target.value.toUpperCase())}
-            />
-            <span className={s.hint}>Must already exist under Locations.</span>
 
             <Button className={s.assignBtn} busy={busy === 'assign'} onClick={assign}>
               {target ? `Make it ${target}` : 'Make it a new label'}

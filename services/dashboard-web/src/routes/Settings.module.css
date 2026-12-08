@@ -35,6 +35,31 @@
   gap: 10px;
 }
 
+.sample {
+  margin: 0;
+  padding: 11px 14px;
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  background: var(--amber-tint);
+  border: 1px solid #e6d7b0;
+  border-radius: var(--r);
+  font-size: var(--fs-small);
+  line-height: 1.45;
+  color: var(--amber-text);
+}
+.sampleTag {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  border: 1px solid #ddc893;
+  border-radius: var(--r);
+  padding: 2px 7px;
+}
+
 .stale {
   margin: 0;
   padding: 11px 14px;

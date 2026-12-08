@@ -81,18 +81,17 @@ def _where(
             parts.append("last_change_dir = 'down'")
         clauses.append("(" + " OR ".join(parts) + ")")
 
-    # A product is wherever its labels hang (migration 019): "unassigned" is a
-    # product with no label on a shelf position.
+    # A product is placed on the Locations page, possibly in several places
+    # (migration 020): "unassigned" is a product in no location.
     if location == "unassigned":
-        clauses.append("placed_count = 0")
+        clauses.append("place_count = 0")
     elif location:
         # A location means everything underneath it too: filtering on a zone
-        # shows the products with a label in any aisle and bay inside it.
+        # shows the products placed in any aisle and bay inside it.
         add(
-            "EXISTS (SELECT 1 FROM shelf_labels sl"
-            " JOIN location_slots ls ON ls.slot_code = sl.slot_code"
-            " WHERE sl.product_id = shelfiq_products.product_id"
-            " AND ls.location_id IN (WITH RECURSIVE sub AS ("
+            "EXISTS (SELECT 1 FROM product_locations pl"
+            " WHERE pl.product_id = shelfiq_products.product_id"
+            " AND pl.location_id IN (WITH RECURSIVE sub AS ("
             " SELECT location_id FROM locations WHERE location_id = {0}"
             " UNION ALL SELECT l.location_id FROM locations l"
             " JOIN sub ON l.parent_id = sub.location_id)"
@@ -118,7 +117,7 @@ async def list_products(
     stock: Annotated[list[StockHealth], Query()] = [],
     review: Annotated[list[PriceReview], Query()] = [],
     view: SavedView = "all",
-    # A location id (its whole subtree), or "unassigned": where its labels hang.
+    # A location id (its whole subtree), or "unassigned": in no location.
     location: str | None = None,
     sort: str = "name",
     dir: Literal["asc", "desc"] = "asc",
@@ -190,7 +189,7 @@ async def facets(
               count(*) FILTER (WHERE last_change_dir = 'up')         AS price_up,
               count(*) FILTER (WHERE last_change_dir = 'down')       AS price_down,
               count(*) FILTER (WHERE stock_health IN ('low','out'))  AS low_stock,
-              count(*) FILTER (WHERE placed_count = 0)               AS unassigned
+              count(*) FILTER (WHERE place_count = 0)                AS unassigned
              FROM shelfiq_products WHERE {where}""",
         *params,
     )

@@ -564,10 +564,11 @@ async def test_linking_an_lcd_label_moves_its_board_through_the_display_map(data
     assert maps()[-1]["displays"][0]["name"] == "BROWN EGGS", "a rename reaches line 1"
 
 
-async def test_a_product_shows_on_every_label_and_is_wherever_they_hang(database, monkeypatch):
-    """A product may have several labels (migration 019). It is listed once, a
-    price goes to each label and each confirms on its own, and the product is
-    in every place one of its labels hangs."""
+async def test_a_product_has_several_labels_and_several_places(database, monkeypatch):
+    """A product may have several labels (migration 019) and be in several
+    locations (migration 020). It is listed once, a price goes to each label and
+    each confirms on its own, and its places are set on the Locations page, not
+    by its labels."""
     from app import auth, gate
     from app.routers import labels, products
 
@@ -579,10 +580,6 @@ async def test_a_product_shows_on_every_label_and_is_wherever_they_hang(database
              ('T-HALL',NULL,'Test hall',1),
              ('T-AISLE','T-HALL','Test aisle',2),
              ('T-END','T-HALL','Test endcap',2)
-           ON CONFLICT DO NOTHING"""
-    )
-    await database.execute(
-        """INSERT INTO location_slots(slot_code,location_id) VALUES('T-01','T-AISLE'),('T-02','T-END')
            ON CONFLICT DO NOTHING"""
     )
     sent = []
@@ -598,22 +595,33 @@ async def test_a_product_shows_on_every_label_and_is_wherever_they_hang(database
     # product is no longer refused.
     new = await labels.register_label(labels.RegisterLabel(kind="lcd"), user)
     assert new["label_id"].startswith("SHLF-") and new["label_id"] != "SHLF-001"
-    await labels.pair("SHLF-001", labels.PairBody(product_id="SKU-001", slot_code="T-01"), user)
-    await labels.pair(new["label_id"], labels.PairBody(product_id="SKU-001", slot_code="T-02"), user)
+    await labels.pair("SHLF-001", labels.PairBody(product_id="SKU-001"), user)
+    await labels.pair(new["label_id"], labels.PairBody(product_id="SKU-001"), user)
+
+    # Labels alone do not place it: it is in no location until it is put there.
+    where, params = products._where(None, [], [], [], "all", "unassigned")
+    assert "SKU-001" in [r["product_id"] for r in await database.fetch(
+        f"SELECT product_id FROM shelfiq_products WHERE {where}", *params)]
+
+    from app.routers import locations
+    for place in ("T-AISLE", "T-END"):
+        added = await locations.place_products(place, locations.PlaceProductsBody(product_ids=["SKU-001"]), user)
+        assert added["count"] == 1
+    again = await locations.place_products("T-END", locations.PlaceProductsBody(product_ids=["SKU-001"]), user)
+    assert again["count"] == 0, "placing it twice in one location adds nothing"
 
     row = await database.fetchrow(
-        "SELECT label_count, placed_count, label_ids, location_paths FROM shelfiq_products WHERE product_id='SKU-001'"
+        "SELECT label_count, place_count, label_ids, location_paths FROM shelfiq_products WHERE product_id='SKU-001'"
     )
-    assert (row["label_count"], row["placed_count"]) == (2, 2)
+    assert (row["label_count"], row["place_count"]) == (2, 2)
     assert sorted(row["label_ids"]) == sorted(["SHLF-001", new["label_id"]])
-    assert sorted(row["location_paths"]) == ["Test hall › Test aisle", "Test hall › Test endcap"]
+    assert list(row["location_paths"]) == ["Test hall › Test aisle", "Test hall › Test endcap"]
     assert await database.fetchval("SELECT count(*) FROM shelfiq_products WHERE product_id='SKU-001'") == 1
 
     detail = await products.get_product("SKU-001", user)
     assert [l["label_id"] for l in detail["labels"]] == sorted(["SHLF-001", new["label_id"]])
 
-    # The Locations tree counts it in each bay, and once for the hall.
-    from app.routers import locations
+    # The Locations tree counts it in each place, and once for the hall.
     tree = (await locations.list_locations(user))["tree"]
     hall = next(n for n in tree if n["location_id"] == "T-HALL")
     assert hall["descendant_products"] == 1 and "_products" not in hall
@@ -649,3 +657,28 @@ async def test_a_product_shows_on_every_label_and_is_wherever_they_hang(database
     await labels.pair(new["label_id"], labels.PairBody(product_id=None), user)
     assert await database.fetchval(
         "SELECT label_ids FROM shelfiq_products WHERE product_id='SKU-001'") == ["SHLF-001"]
+
+    # Moving it from the hall to a place inside it is one step: it leaves the
+    # hall and lands in the aisle, where it already was, so only the hall goes.
+    await locations.place_products("T-HALL", locations.PlaceProductsBody(product_ids=["SKU-001"]), user)
+    assert await database.fetchval(
+        "SELECT place_count FROM shelfiq_products WHERE product_id='SKU-001'") == 3
+    await locations.move_product("T-HALL", "SKU-001", locations.MoveProductBody(to_location_id="T-AISLE"), user)
+    assert list(await database.fetchval(
+        "SELECT location_paths FROM shelfiq_products WHERE product_id='SKU-001'")) == [
+        "Test hall › Test aisle", "Test hall › Test endcap"]
+    import pytest
+    from fastapi import HTTPException
+    with pytest.raises(HTTPException):
+        await locations.move_product("T-HALL", "SKU-001", locations.MoveProductBody(to_location_id="T-END"), user)
+
+    # Taking it out of one place leaves the other; deleting that location
+    # takes it out of the last one.
+    await locations.remove_product("T-END", "SKU-001", user)
+    assert await database.fetchval(
+        "SELECT location_paths FROM shelfiq_products WHERE product_id='SKU-001'") == ["Test hall › Test aisle"]
+    impact = await locations.impact("T-HALL", user)
+    assert impact["products"] == 1
+    await database.execute("DELETE FROM locations WHERE location_id='T-HALL'")
+    assert await database.fetchval(
+        "SELECT place_count FROM shelfiq_products WHERE product_id='SKU-001'") == 0

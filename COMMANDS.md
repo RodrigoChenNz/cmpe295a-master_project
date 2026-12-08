@@ -70,14 +70,13 @@ Do these in order. The Dashboard shows a **Getting started** checklist until eve
    - **Renaming:** allowed any time.
    - **Adding or removing a level:** only while there are no locations.
    - **Who:** a manager or Super admin.
-3. **Add locations** (Locations). Build the tree from the top level down. Shelf positions, where a label hangs, go on the lowest level.
+3. **Add locations** (Locations). Build the tree from the top level down. Select a location to see what is inside it and the products in it.
 4. **Add products** (Products). This isn't possible until step 2 is done. Adding one asks only for the product's own details.
-5. **Put products on the shelf.** Open a product and click **Link a label**. A product can have several labels, e-ink or LCD, in different places. From that dialog you can:
+5. **Put products in locations.** Locations → select a spot → **Add products here**. A product can be in several places; adding it to one doesn't take it out of another. **Remove** on a row takes it out of that place only. A product placed in an aisle (shown as "Here") gets a **Choose bay** menu: picking a bay moves it there in one step. **Products → Location → Not in a location** lists the products still waiting.
+6. **Link shelf labels.** Open a product and click **Link a label**. A product can have several labels, e-ink or LCD. From that dialog you can:
    - pick a label that isn't linked yet, or move one from another product;
    - set up a new e-ink tag;
    - add a new LCD label (it shows the `LABEL_DISPLAYS` line for `.env`).
-
-   A product is wherever its labels' positions are. **Products → Location → Not on a shelf** lists the products still waiting, and **Locations** shows each spot's products through their labels.
 
 ## Users and invites (in the console)
 

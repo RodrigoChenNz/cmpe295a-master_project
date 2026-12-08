@@ -272,7 +272,6 @@ export function AppShell({
             {meta && !meta.layout.configured && !location.pathname.startsWith('/locations') && (
               <SetupBanner canSetUp={isManagerRole(user.role)} />
             )}
-            {meta?.sample_data && <SampleBanner note={meta.sample_data.note} />}
           </div>
 
           <div className={s.page}>{children}</div>
@@ -486,42 +485,6 @@ function SetupBanner({ canSetUp }: { canSetUp: boolean }) {
           Set up layout
         </Button>
       )}
-    </div>
-  );
-}
-
-/** While the seed is in place, every figure on screen is sample data. Saying so
- *  in the chrome is the difference between a prototype and a misleading one. */
-function SampleBanner({ note }: { note: string }) {
-  const [dismissed, setDismissed] = useState(() => {
-    try {
-      return sessionStorage.getItem('shelfiq.sampleDismissed') === 'true';
-    } catch {
-      return false;
-    }
-  });
-  if (dismissed) return null;
-  return (
-    <div className={s.sampleBanner}>
-      <span className={s.sampleTag}>Sample data</span>
-      <span className={s.sampleText}>{note}</span>
-      <button
-        type="button"
-        className={s.sampleClose}
-        onClick={() => {
-          setDismissed(true);
-          try {
-            // Per session, not forever: a new tab says it again, because the
-            // claim stops being true the moment real data arrives.
-            sessionStorage.setItem('shelfiq.sampleDismissed', 'true');
-          } catch {
-            /* ignore */
-          }
-        }}
-        aria-label="Dismiss"
-      >
-        <Icon.cross />
-      </button>
     </div>
   );
 }

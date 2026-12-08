@@ -272,7 +272,7 @@ export function Labels() {
             setPage(1);
           }}
           width="220px"
-          placeholder="Label, product or position"
+          placeholder="Label or product"
           aria-label="Search labels"
         />
 
@@ -353,7 +353,6 @@ export function Labels() {
                 <tr>
                   <Th label="Label ID" col="label_id" sort={sort} dir={dir} onSort={sortBy} first />
                   <Th label="Assigned product" col="product" sort={sort} dir={dir} onSort={sortBy} />
-                  <Th label="Shelf" col="slot" sort={sort} dir={dir} onSort={sortBy} />
                   <Th label="Last seen" col="last_seen" sort={sort} dir={dir} onSort={sortBy} />
                   <Th label="Signal" col="rssi" sort={sort} dir={dir} onSort={sortBy} />
                   <Th label="Battery" col="battery" sort={sort} dir={dir} onSort={sortBy} right />
@@ -390,12 +389,6 @@ export function Labels() {
                           </ProductCell>
                         ) : (
                           <span className={s.none}>Not paired</span>
-                        )}
-                      </td>
-                      <td className={s.td} title={row.location_path ?? undefined}>
-                        <span className={s.mono}>{row.slot_code ?? '—'}</span>
-                        {row.location_path && (
-                          <span className={s.none}> · {row.location_path}</span>
                         )}
                       </td>
                       <td className={s.td}>{relative(row.last_seen_at)}</td>

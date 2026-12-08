@@ -2,8 +2,9 @@
 """Generate infra/postgres/03-seed.sql from the ShelfIQ design prototype's own
 sample catalogue. Run from the repo root; writes the .sql file in place.
 
-The catalogue, labels, suggestions and decisions below are transcribed verbatim
-from `design_handoff_shelfiq/ShelfIQ Instrument.dc.html` (PROD, LAB, ACT, SUG).
+The catalogue, suggestions and decisions below are transcribed verbatim
+from `design_handoff_shelfiq/ShelfIQ Instrument.dc.html` (PROD, ACT, SUG). The design's
+label list (LAB) is gone: the seed has no shelf labels.
 Price history is synthesised around each product's real current price so the
 charts have something to draw. The whole file is sample data and says so.
 """
@@ -15,6 +16,9 @@ from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 NOW = datetime(2026, 9, 17, 14, 5, tzinfo=timezone.utc)
+
+# The product pictures, from tools/product_art.py.
+IMAGES = Path(__file__).resolve().parents[1] / 'infra' / 'demo' / 'images'
 
 # name, display, category, price, cost, stock, label, label_status, expiry_days,
 # attn, upc, units_per_day, last_change_pct, last_when, brand, supplier, sku
@@ -47,14 +51,13 @@ PROD = [
     ['Linen Summer Dress', 'DRESS LINEN', 'Clothing', 68, 33, 8, '', 'unassigned', None, 'End-of-season markdown proposed', '5010024030612', 1.1, -4.8, '08 Sep', 'Brackenfield', 'Brackenfield Apparel', 'CL-1182'],
 ]
 
-# label_id, product name, slot, status, last seen, rssi, bars, battery, firmware
-LAB = [
-    # Only displays that physically exist: the two 16x2 LCDs driven by the ESP32
-    # (edge/esp32-lcd). Nothing is known about them until the board reports, so
-    # they start offline with no signal, battery or firmware on record. Every other
-    # product shows "No label" until a real display is paired with it.
-    ['SHLF-0142', 'Organic Whole Milk 1L', 'A3-04', 'offline', None, None, None, None],
-    ['SHLF-0121', 'Free-Range Eggs 12pk', 'A2-11', 'offline', None, None, None, None],
+# product name, slot: where two sample products sit, which also gives the
+# layout its bays. The seed has no shelf labels at all: a label exists only
+# once a real device is set up (an e-ink tag found by discovery, or an LCD
+# added from a product's page), so every product starts with "No label".
+PLACED = [
+    ['Organic Whole Milk 1L', 'A3-04'],
+    ['Free-Range Eggs 12pk', 'A2-11'],
 ]
 
 # product name, slot, category, current, suggested, rationale, confidence, reason_tag
@@ -259,7 +262,7 @@ VALUES (TRUE, 'SJSU Market', 'STORE-04', 'grocery', 'America/Los_Angeles', 'USD'
     # Bays, derived from the slot codes rather than invented: "A3-04" is bay 3
     # of aisle A, position 4. That gives the third level real structure instead
     # of one synthetic "Bay 1" hung under every aisle.
-    slot_codes = {lab[2] for lab in LAB if lab[2]} | {s[1] for s in SUG if s[1]}
+    slot_codes = {slot for _, slot in PLACED} | {s[1] for s in SUG if s[1]}
     bays: dict[str, tuple[str, str]] = {}
     for code in slot_codes:
         letter, bay_digit = code[0], code[1]
@@ -351,63 +354,37 @@ VALUES (TRUE, 'SJSU Market', 'STORE-04', 'grocery', 'America/Los_Angeles', 'USD'
         pf_rows.append(f"  ({q(pid)}, {q(pack)}, {vals})")
     w(',\n'.join(pf_rows) + ';\n')
 
-    # ── Shelf labels ─────────────────────────────────────────────────────────
-    w('-- ── Shelf labels ────────────────────────────────────────────────────────────')
-    w('-- The two 16x2 LCDs on the ESP32 board (edge/esp32-lcd); e-ink tags are adopted')
-    w('-- from the console when a board is present. Offline until the device reports.')
-    w('INSERT INTO shelf_labels (label_id, kind, product_id, slot_code, status,')
-    w('                          last_seen_at, rssi_dbm, battery_pct, firmware, paired_at) VALUES')
-    lab_rows = []
-    label_kind: dict[str, str] = {}
-    for lab in LAB:
-        lid, pname, slot, status, seen_s, rssi, batt, fw = lab
-        kind = 'lcd'
-        label_kind[lid] = kind
-        pid = pid_by_name.get(pname) if pname else None
-        paired = ts(NOW - timedelta(days=30)) if pid else 'NULL'
-        seen = ts(NOW - timedelta(seconds=seen_s)) if seen_s is not None else 'NULL'
-        lab_rows.append(
-            f'  ({q(lid)}, {q(kind)}, {q(pid)}, {q(slot)}, {q(status)},'
-            f' {seen}, {"NULL" if rssi is None else rssi}, {"NULL" if batt is None else batt},'
-            f' {q(fw)}, {paired})'
-        )
-    w(',\n'.join(lab_rows) + ';\n')
+    # ── Product pictures ─────────────────────────────────────────────────────
+    # The committed tiles (tools/product_art.py), at the path the API serves
+    # them from. The hash makes a regenerated picture a new URL, the same way
+    # the demo reset names them.
+    pics = []
+    for i, _ in enumerate(PROD, start=1):
+        pid = f'SKU-{i:03d}'
+        art = IMAGES / f'{pid}.svg'
+        if art.is_file():
+            digest = hashlib.sha1(art.read_bytes()).hexdigest()[:8]
+            pics.append(f"  ({q(pid)}, {q(f'/static/products/{pid}.svg?v={digest}')})")
+    if pics:
+        w('-- ── Product pictures ────────────────────────────────────────────────────────')
+        w('UPDATE products p SET image_url = v.image_url FROM (VALUES')
+        w(',\n'.join(pics))
+        w(') AS v(product_id, image_url) WHERE p.product_id = v.product_id;\n')
 
-    # Each labelled product lives in the bay its label hangs in. Products with no
-    # label stay unassigned, which is the state a real catalogue starts in.
+    label_kind: dict[str, str] = {}  # no seeded labels, so no pushes either
+
+    # Two products are placed in their bays; the rest stay in no location,
+    # which is the state a real catalogue starts in.
     placed = sorted(
         (pid_by_name[pname], slots[slot])
-        for _, pname, slot, *_ in LAB
-        if pname and slot and pname in pid_by_name
+        for pname, slot in PLACED
+        if pname in pid_by_name
     )
     if placed:
-        w('-- Products live where their label hangs; unlabelled ones stay unassigned.')
+        w('-- Two products are placed in a bay; the rest are in no location yet.')
         w('UPDATE products p SET location_id = v.location_id FROM (VALUES')
         w(',\n'.join(f'  ({q(pid)}, {q(loc)})' for pid, loc in placed))
         w(') AS v(product_id, location_id) WHERE p.product_id = v.product_id;\n')
-
-    ev_rows = []
-    for lab in LAB:
-        lid, _, _, status, seen_s, _, batt, fw = lab
-        if fw is None:
-            continue  # never reported: no connection, disconnection or battery to log
-        ev_rows.append(
-            f"  ({q(lid)}, 'connected', '{{\"firmware\": \"{fw}\"}}'::jsonb,"
-            f' {ts(NOW - timedelta(days=30))})'
-        )
-        if status == 'offline':
-            ev_rows.append(
-                f"  ({q(lid)}, 'disconnected', '{{\"last_rssi\": {lab[5]}}}'::jsonb,"
-                f' {ts(NOW - timedelta(seconds=seen_s))})'
-            )
-        if batt <= 15:
-            ev_rows.append(
-                f"  ({q(lid)}, 'battery_low', '{{\"battery_pct\": {batt}}}'::jsonb,"
-                f' {ts(NOW - timedelta(hours=6))})'
-            )
-    if ev_rows:
-        w('INSERT INTO label_events (label_id, event_type, detail, ts) VALUES')
-        w(',\n'.join(ev_rows) + ';\n')
 
     # ── Price history ────────────────────────────────────────────────────────
     w('-- ── Price history ───────────────────────────────────────────────────────────')
@@ -486,7 +463,7 @@ VALUES (TRUE, 'SJSU Market', 'STORE-04', 'grocery', 'America/Los_Angeles', 'USD'
             f' {ts(when - timedelta(minutes=8))})'
         )
         decided_detail = '{"final_price": %s}' % new
-        published_detail = '{"label_id": "%s"}' % lid
+        published_detail = '{"label_id": "%s"}' % lid if lid in label_kind else '{}'
         audit_rows.append(
             f"  ({q('proposal_overridden' if edited else 'proposal_approved')},"
             f" {q(pid)}, {q(did)}, 'rchen', {q(decided_detail)}::jsonb, {ts(when)})"
@@ -529,9 +506,10 @@ VALUES (TRUE, 'SJSU Market', 'STORE-04', 'grocery', 'America/Los_Angeles', 'USD'
       ' reason_tag, approval, approved_by, agent_version, ts) VALUES')
     w(',\n'.join(ph_rows) + ';\n')
 
-    w('INSERT INTO label_pushes (label_id, product_id, decision_id, price, line1,'
-      ' line2, result, published_at, settled_at) VALUES')
-    w(',\n'.join(push_rows) + ';\n')
+    if push_rows:
+        w('INSERT INTO label_pushes (label_id, product_id, decision_id, price, line1,'
+          ' line2, result, published_at, settled_at) VALUES')
+        w(',\n'.join(push_rows) + ';\n')
 
     w('-- ── SHAP explanations ───────────────────────────────────────────────────────')
     w('-- base_value + sum(shap) = proposed_price exactly. Additivity is the one')

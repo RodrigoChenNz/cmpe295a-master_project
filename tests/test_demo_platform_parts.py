@@ -238,14 +238,16 @@ def test_device_emulator_stands_in_only_for_the_labels_it_is_told_to(monkeypatch
     assert emulated_labels() is None
 
 
-def test_baseline_lists_only_real_displays_and_their_products_exist():
+def test_baseline_and_seed_carry_no_labels_but_every_product_has_a_picture():
     import json
 
     base = json.loads((ROOT / "infra" / "demo" / "baseline.json").read_text())
-    labels = base["labels"]
-    assert set(labels) == {"SHLF-0142", "SHLF-0121"}, "the two LCDs on the ESP32"
-    for spec in labels.values():
-        assert spec["kind"] == "lcd" and spec["product_id"] in base["products"]
+    assert base["labels"] == {}, "labels come only from real devices"
+    seed = (ROOT / "infra" / "postgres" / "03-seed.sql").read_text()
+    assert "INSERT INTO shelf_labels" not in seed and "INSERT INTO label_pushes" not in seed
+    for pid in base["products"]:
+        assert (ROOT / "infra" / "demo" / "images" / f"{pid}.svg").is_file()
+        assert f"('{pid}', '/static/products/{pid}.svg?v=" in seed, pid
 
 
 def test_label_config_follows_exactly_the_store_it_was_flashed_for():

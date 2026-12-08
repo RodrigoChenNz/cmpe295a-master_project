@@ -8,8 +8,9 @@
  * Then its shelf labels. A product can have several (one wherever it is sold,
  * an e-ink tag beside an LCD), and a label shows one product, so the labels
  * are a list with "Link a label" above it, each row with a small mirror of
- * its glass. Where a product is in the store is where its labels hang: there
- * is no separate location to keep in step.
+ * its glass. Where the product is in the store is set on the Locations page
+ * (it can be in several places) and shown here read-only; labels just follow
+ * their product.
  *
  * The price field is separate from Save, deliberately. Saving the catalogue row
  * is an edit; setting the price publishes to every shelf label of the product
@@ -219,7 +220,7 @@ export function ProductDetail() {
     }
   };
 
-  const places = [...new Set(labels.map((l) => l.location_path).filter((p): p is string => !!p))];
+  const places = product.location_paths;
   const shortName = shelfLine1(product.display_name || product.name);
 
   return (
@@ -413,7 +414,7 @@ export function ProductDetail() {
                 </span>
               ) : (
                 <span className={s.rowNote}>
-                  {labels.length ? 'Its labels have no shelf position' : 'Not on a shelf yet'}
+                  Not in a location yet. Add it on the Locations page.
                 </span>
               )}
             </Row>
@@ -550,10 +551,7 @@ export function ProductDetail() {
                 {unlinking.kind === 'lcd' ? ' (“Not linked”)' : ' (“Ready, not assigned”)'}.
                 {labels.length > 1 && ` ${product.name} keeps its other ${plural(labels.length - 1, 'label')}.`}
               </p>
-              <p>
-                It stays at position <strong>{unlinking.slot_code ?? '—'}</strong>, ready to be
-                linked to another product.
-              </p>
+              <p>It is then free to be linked to another product.</p>
             </>
           }
         />
@@ -600,16 +598,6 @@ function LabelRow({
           </button>
           <span className={s.labelKind}>{labelDisplayName(l.kind)}</span>
           <StatusTag status={l.status} />
-        </span>
-        <span className={s.labelWhere}>
-          {l.slot_code ? (
-            <>
-              <span className={s.mono}>{l.slot_code}</span>
-              {l.location_path && <span className={s.rowNote}>{l.location_path}</span>}
-            </>
-          ) : (
-            <span className={s.rowNote}>No shelf position</span>
-          )}
         </span>
         <span className={s.labelSeen}>
           {l.last_seen_at ? `Last heard ${relative(l.last_seen_at)}` : 'Never heard from'}

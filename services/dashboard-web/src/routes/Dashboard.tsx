@@ -399,22 +399,22 @@ function setupSteps(meta: Meta) {
       title: 'Add your products',
       note: counts.products
         ? `${counts.products} ${plural(counts.products, 'product')} in the catalogue`
-        : 'Enter the catalogue; shelf labels are linked afterwards.',
+        : 'Enter the catalogue; places and labels come afterwards.',
       done: counts.products > 0,
       to: '/products',
       action: 'Add products',
     },
     {
-      title: 'Put products on the shelf',
+      title: 'Put products in locations',
       note:
         counts.products === 0
-          ? 'Once products exist, link a shelf label to each one.'
+          ? 'Once products exist, add each one to its place in the layout.'
           : counts.unassigned_products
-            ? `${counts.unassigned_products} ${plural(counts.unassigned_products, 'product')} not on a shelf yet`
-            : 'Every product has a label on a shelf',
+            ? `${counts.unassigned_products} ${plural(counts.unassigned_products, 'product')} not in a location yet`
+            : 'Every product is in a location',
       done: counts.products > 0 && counts.unassigned_products === 0,
-      to: '/products?location=unassigned',
-      action: 'Link labels',
+      to: '/locations',
+      action: 'Add products',
     },
   ];
 }

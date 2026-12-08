@@ -11,8 +11,8 @@
  *   A new LCD label     the next free label id, linked here. The ESP32 board
  *                       is then told that id in .env, which is shown.
  *
- * A shelf position is optional in each: where the label hangs is where the
- * product is in the store.
+ * Where the product is in the store is set on the Locations page, not here:
+ * a label just shows its product.
  */
 
 import { useMemo, useState } from 'react';
@@ -47,7 +47,6 @@ export function LinkLabelModal({
   const [way, setWay] = useState<Way>('existing');
   const [q, setQ] = useState('');
   const [picked, setPicked] = useState<string | null>(null);
-  const [slot, setSlot] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // After a new LCD label is made: its id, for the board's .env.
@@ -66,8 +65,6 @@ export function LinkLabelModal({
   }, [list.data, product.product_id]);
   const chosen: Label | null = rows.find((l) => l.label_id === picked) ?? null;
 
-  const position = slot.trim().toUpperCase();
-
   const run = async (fn: () => Promise<void>) => {
     setBusy(true);
     setError(null);
@@ -83,21 +80,14 @@ export function LinkLabelModal({
   const linkExisting = () =>
     run(async () => {
       if (!chosen) return;
-      await api.pairLabel(chosen.label_id, {
-        product_id: product.product_id,
-        // Omitted, the label keeps the position it has.
-        ...(position ? { slot_code: position } : {}),
-      });
+      await api.pairLabel(chosen.label_id, { product_id: product.product_id });
       onLinked(chosen.label_id);
     });
 
   const makeLcd = () =>
     run(async () => {
       const made = await api.registerLabel({ kind: 'lcd' });
-      await api.pairLabel(made.label_id, {
-        product_id: product.product_id,
-        ...(position ? { slot_code: position } : {}),
-      });
+      await api.pairLabel(made.label_id, { product_id: product.product_id });
       setMadeLcd(made.label_id);
     });
 
@@ -133,7 +123,7 @@ export function LinkLabelModal({
   return (
     <Modal
       title={`Link a label to ${product.name}`}
-      subtitle="A product can have several labels, one wherever it is sold."
+      subtitle="A product can have several labels, e-ink or LCD."
       width={620}
       onClose={onClose}
       footer={footer}
@@ -141,8 +131,7 @@ export function LinkLabelModal({
       {madeLcd ? (
         <div className={s.body}>
           <p className={s.lead}>
-            <strong className={s.mono}>{madeLcd}</strong> is an LCD label showing {product.name}
-            {position ? ` at ${position}` : ''}.
+            <strong className={s.mono}>{madeLcd}</strong> is an LCD label showing {product.name}.
           </p>
           <p className={s.note}>
             To drive it from the ESP32, give the board this label id in <span className={s.mono}>.env</span>{' '}
@@ -211,7 +200,6 @@ export function LinkLabelModal({
                           <span className={s.free}>Not linked</span>
                         )}
                       </span>
-                      <span className={s.rowSlot}>{l.slot_code ?? 'No position'}</span>
                       <StatusTag status={l.status} />
                     </label>
                   ))
@@ -223,11 +211,6 @@ export function LinkLabelModal({
                   {chosen.product_name} keeps any other labels it has.
                 </p>
               )}
-              <Position
-                value={slot}
-                onChange={setSlot}
-                keeps={chosen ? chosen.slot_code : undefined}
-              />
             </>
           )}
 
@@ -252,7 +235,6 @@ export function LinkLabelModal({
                 Line 1 of the LCD is the product&rsquo;s short shelf name:{' '}
                 <span className={s.mono}>{(product.display_name || product.name).toUpperCase().slice(0, 16)}</span>.
               </p>
-              <Position value={slot} onChange={setSlot} />
             </>
           )}
 
@@ -264,36 +246,5 @@ export function LinkLabelModal({
         </div>
       )}
     </Modal>
-  );
-}
-
-function Position({
-  value,
-  onChange,
-  keeps,
-}: {
-  value: string;
-  onChange: (v: string) => void;
-  /** The chosen label's current position, kept when this is left empty. */
-  keeps?: string | null;
-}) {
-  return (
-    <div className={s.position}>
-      <label className={s.fieldLabel} htmlFor="link-slot">
-        Shelf position <span className={s.optional}>optional</span>
-      </label>
-      <input
-        id="link-slot"
-        className={`field ${s.slotInput}`}
-        value={value}
-        placeholder={keeps ?? 'A3-04'}
-        onChange={(e) => onChange(e.target.value.toUpperCase())}
-      />
-      <span className={s.hint}>
-        Where the label hangs; the product is in every place one of its labels is. Must already exist
-        under Locations.
-        {keeps !== undefined && ` Leave it empty to keep ${keeps ?? 'no position'}.`}
-      </span>
-    </div>
   );
 }

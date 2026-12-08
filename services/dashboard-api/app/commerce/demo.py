@@ -5,7 +5,7 @@ so the booth can replay the same story any number of times. Worker state
 Only available when DEMO_MODE is set, and only to managers. It clears commerce
 state (orders, offers, decisions, runs, wallets, ledgers), restores every product's
 price, stock and listing, and republishes the baseline prices so shelf labels
-follow. Simulator history, users, labels and locations are left alone.
+follow. Simulator history, users, locations and device-backed labels are left alone.
 """
 
 import asyncio
@@ -96,6 +96,13 @@ def picture(pid: str) -> str | None:
             digest = hashlib.sha1(path.read_bytes()).hexdigest()[:8]
             return f"/static/products/{pid}.{ext}?v={digest}"
     return None
+
+
+# A label no real device stands behind: no device id (not a discovered e-ink
+# tag), and never heard from except by the emulator. $1 is the baseline's list.
+_PLACEHOLDER = (
+    "device_id IS NULL AND (last_seen_at IS NULL OR emulated) AND label_id<>ALL($1)"
+)
 
 
 def baseline() -> dict:
@@ -189,20 +196,20 @@ async def _reset(user):
         if await conn.fetchval("SELECT to_regclass('public.sample_data_marker') IS NOT NULL"):
             await conn.execute("DELETE FROM sample_data_marker")
 
-        # Shelf labels: the baseline names the displays that physically exist.
-        # Placeholder labels that no device ever claimed are removed; e-ink tags
-        # adopted at the booth carry a device id and stay. The baseline labels are
-        # (re)paired and keep whatever state the device last reported; a label
-        # never heard from is offline until it speaks.
+        # Shelf labels: only ones a real device stands behind are kept. An e-ink
+        # tag found by discovery carries a device id; an LCD has reported from
+        # its board (heard from, and not by the emulator). Every other label is
+        # a placeholder and is removed. Any labels the baseline lists are
+        # (re)paired and keep whatever state the device last reported.
         labels = base.get("labels", {})
         keep = list(labels)
         await conn.execute("DELETE FROM label_pushes")  # they point at the price history just deleted
         await conn.execute(
-            "DELETE FROM label_events WHERE label_id IN (SELECT label_id FROM shelf_labels WHERE device_id IS NULL AND label_id<>ALL($1))",
+            f"DELETE FROM label_events WHERE label_id IN (SELECT label_id FROM shelf_labels WHERE {_PLACEHOLDER})",
             keep,
         )
         removed = await conn.fetchval(
-            "WITH gone AS (DELETE FROM shelf_labels WHERE device_id IS NULL AND label_id<>ALL($1) RETURNING 1) SELECT count(*) FROM gone",
+            f"WITH gone AS (DELETE FROM shelf_labels WHERE {_PLACEHOLDER} RETURNING 1) SELECT count(*) FROM gone",
             keep,
         )
         for label_id, spec in labels.items():

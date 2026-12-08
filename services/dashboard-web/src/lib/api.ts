@@ -294,6 +294,21 @@ export const api = {
     put<{ location_id: string; name: string }>(`/api/locations/${id}`, { name }),
   moveLocation: (id: string, parent_id: string | null) =>
     put<{ location_id: string }>(`/api/locations/${id}/move`, { parent_id }),
+  /** Put products in a location. Adds a place: a product may be in several. */
+  placeProducts: (location_id: string, product_ids: string[]) =>
+    post<{ added: string[]; count: number }>(`/api/locations/${location_id}/products`, {
+      product_ids,
+    }),
+  /** Move a product from one location to another in one step (an aisle to
+   *  one of its bays); its other places stay. */
+  moveProduct: (from_location_id: string, product_id: string, to_location_id: string) =>
+    post<{ moved: string; to: string }>(
+      `/api/locations/${from_location_id}/products/${product_id}/move`,
+      { to_location_id },
+    ),
+  /** Take a product out of one location; its other places stay. */
+  removeProductFromLocation: (location_id: string, product_id: string) =>
+    del<{ removed: string }>(`/api/locations/${location_id}/products/${product_id}`),
   /** The counts are echoed back from `locationImpact` and rechecked server-side,
    *  so a stale confirmation is refused rather than acted on. */
   deleteLocation: (id: string, expect: { slots: number; labels: number; products: number }) =>

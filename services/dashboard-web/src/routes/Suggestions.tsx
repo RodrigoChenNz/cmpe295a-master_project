@@ -404,7 +404,6 @@ export function Suggestions() {
                             <span className={s.productMeta}>
                               <CategoryPill category={row.category} />
                               <span className={s.sku}>{row.sku ?? row.product_id}</span>
-                              {row.slot_code && <span className={s.sku}>{row.slot_code}</span>}
                             </span>
                           </div>
                         </div>

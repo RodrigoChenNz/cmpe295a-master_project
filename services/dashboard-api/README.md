@@ -101,17 +101,22 @@ run `make fresh`.
     - `PUT /api/locations/levels` renames levels at any time. It changes how
       many there are only while no location exists.
     - `POST /api/products` returns 409 until levels exist.
-  - **Where a product is.** A product is placed by its shelf labels, and it
-    can have several (migration 019). A product is wherever its labels'
-    positions (`shelf_labels.slot_code` → `location_slots`) are. Products are
-    entered first; labels are linked afterwards from the product page
-    (`POST /api/labels/{label_id}/pair`). `products.location_id` is no longer
-    read or written.
-    - The `shelfiq_product_labels` view gives one row per product: its labels,
-      their worst status and their places.
-    - `GET /api/products?location=<id>` matches products with a label anywhere
-      in the subtree, and `?location=unassigned` matches products with no
-      label at a position.
+  - **Where a product is.** Products are entered first and placed afterwards
+    on the Locations page, at any level. A product can be in several places
+    (`product_locations`, migration 020):
+    `POST /api/locations/{id}/products` adds a place and
+    `DELETE /api/locations/{id}/products/{product_id}` removes one, and
+    `POST /api/locations/{id}/products/{product_id}/move` moves it to another
+    location in one transaction (an aisle to one of its bays).
+    `products.location_id` is no longer read or written; 020 copied its values
+    into `product_locations`.
+    - A product can also have several shelf labels (migration 019). They are
+      linked from the product page (`POST /api/labels/{label_id}/pair`) and
+      don't decide where the product is.
+    - `shelfiq_product_places` and `shelfiq_product_labels` give one row per
+      product: its places, and its labels with their worst status.
+    - `GET /api/products?location=<id>` matches products placed anywhere in
+      the subtree, and `?location=unassigned` matches products in no location.
     - Publishing a price writes one `label_pushes` row per label, all under
       the same publication.
     - The `shelfiq_location_paths` view gives every location's full path.

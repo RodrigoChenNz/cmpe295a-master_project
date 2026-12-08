@@ -73,8 +73,8 @@ export function Products() {
     () => (params.getAll('stock') as StockHealth[]) ?? [],
   );
   const [reviewSel, setReviewSel] = useState<PriceReview[]>([]);
-  // '' = anywhere, 'unassigned' = no label on a shelf, else a location id
-  // (which includes everything inside it). A product is wherever its labels hang.
+  // '' = anywhere, 'unassigned' = in no location, else a location id
+  // (which includes everything inside it). A product may be in several.
   const [locSel, setLocSel] = useState<string>(() => params.get('location') ?? '');
   const [catQ, setCatQ] = useState('');
   const [view, setView] = useState<SavedView>(
@@ -359,7 +359,7 @@ export function Products() {
             onClick={() => { setLocSel(''); setPage(1); }}
           />
           <AllRow
-            label="Not on a shelf"
+            label="Not in a location"
             count={facets.data?.unassigned ?? null}
             active={locSel === 'unassigned'}
             onClick={() => { setLocSel('unassigned'); setPage(1); }}
@@ -534,7 +534,7 @@ export function Products() {
         ) : rows.length === 0 && !anyFilter ? (
           <EmptyState
             title="No products yet"
-            body="Add your catalogue first. Then link shelf labels from each product’s page; a product is wherever its labels hang."
+            body="Add your catalogue first. Then put products in their places on the Locations screen, and link shelf labels from each product’s page."
             actions={
               canEdit ? <Button onClick={() => setAddOpen(true)}>Add product</Button> : undefined
             }
@@ -872,10 +872,10 @@ export function Products() {
   );
 }
 
-/* ── Where a product is: wherever its labels hang ─────────────────────── */
+/* ── Where a product is: the places it was put on Locations ─────────── */
 
 function placesText(p: Product): string {
-  if (p.location_paths.length === 0) return p.label_count ? 'No shelf position' : 'Not on a shelf';
+  if (p.location_paths.length === 0) return 'Not in a location';
   const more = p.location_paths.length - 1;
   return more ? `${p.location_paths[0]} +${more}` : p.location_paths[0];
 }

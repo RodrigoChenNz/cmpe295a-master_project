@@ -2,8 +2,8 @@
  *
  * Product information only. A new product joins the catalogue with no shelf
  * label, and the footer says so: its labels (any number, e-ink or LCD) are
- * linked from its page afterwards, and where it is in the store is wherever
- * those labels hang. The previews of what a label shows live there too, beside
+ * linked from its page afterwards, and its places in the store are set on the
+ * Locations page. The previews of what a label shows live there too, beside
  * each label, rather than here before any label exists.
  *
  * Three things here are not cosmetic:
