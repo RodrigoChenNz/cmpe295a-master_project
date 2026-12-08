@@ -10,6 +10,7 @@ Run every command from the repo root. The only thing you need installed is Docke
 | `make demo` | Starts the same system with sample data and the fake publisher standing in for Layers 1–4. It uses its own separate database. `make up DEMO=1` does the same thing. |
 | `make demo LORA=1` | Starts the system and then the LoRa bridge for the e-ink labels, in one command. `LORA=1` works with `up`, `demo`, `fresh` and `fresh-demo`. The bridge runs in the foreground: Ctrl-C stops only the bridge, and `make down` stops the stack. Needs the gateway plugged in by USB and `uv` installed. |
 | `make software LORA=1` | Stops the demo or real stack if it's running, starts the complete software stack (simulator, forecaster, pricing agent, device emulator), then starts the LoRa bridge in the foreground. Ctrl-C stops only the bridge; `make software-down` stops the stack. |
+| `make software-lan LORA=1` | The same as `make software-lan` (the stack reachable from other laptops), then starts the LoRa bridge in the foreground. Ctrl-C stops only the bridge; `make software-down` stops the stack. |
 | `make lora` | Starts only the LoRa bridge, for when the stack is already running. |
 | `make down` | Stops everything and keeps your data. |
 | `make restart` | Runs `down` then `up`. Use `make restart DEMO=1` for the demo. |

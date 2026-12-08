@@ -160,8 +160,12 @@ commerce-ready: ## Run test checkout, negotiation, fulfillment, supplier receipt
 demo-reset: ## Put the demo store back to its baseline (RUN=1 also runs the nightly agent)
 	$(PYTHON) tools/demo_reset.py $(if $(RUN),--run,)
 
-software-lan: env ## The software stack reachable from other laptops (set LAN_HOST in .env)
+software-lan: env ## The software stack reachable from other laptops (set LAN_HOST in .env; LORA=1 e-ink bridge)
 	$(SOFTWARE) -f infra/compose/docker-compose.lan.yml up -d --build --remove-orphans
+ifeq ($(LORA),1)
+	@echo "Stack is up. Starting the LoRa bridge (Ctrl-C stops the bridge only; 'make software-down' stops the stack)."
+	@$(MAKE) --no-print-directory lora
+endif
 
 software-observe: env ## The software stack plus Prometheus and Grafana (http://localhost:3000)
 	$(SOFTWARE) -f infra/compose/docker-compose.observability.yml up -d --build --remove-orphans
