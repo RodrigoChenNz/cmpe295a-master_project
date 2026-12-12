@@ -13,14 +13,57 @@ import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
+from pydantic import ValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 
-from . import auth, bus, db, ingest
+
+class NoCacheStatic(StaticFiles):
+    """Product pictures: always revalidate. Without a Cache-Control header a
+    browser keeps a picture for a tenth of its age (heuristic caching), so a
+    regenerated tile kept showing its old self for hours. The ETag makes the
+    revalidation a 304 when nothing changed."""
+
+    def file_response(self, *args, **kwargs):
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+from . import auth, bus, cache, db, ingest, metrics, migrations, outbox
 from .config import settings
-from .routers import activity, dashboard, labels, locations, meta, products, rules, stream, users
+from .ucp.router import router as ucp_router
+from .ucp.middleware import UCPMiddleware
+from .commerce import (
+    admin as commerce_admin,
+    agent as commerce_agent,
+    agent_access,
+    catalog,
+    checkout,
+    decisions as commerce_decisions,
+    demo as commerce_demo,
+    impact,
+    offers,
+    operations,
+    public_pages,
+    supplier,
+    wallet,
+    webhooks,
+)
+from .routers import (
+    activity,
+    categories,
+    dashboard,
+    labels,
+    locations,
+    meta,
+    products,
+    rules,
+    stream,
+    users,
+)
 from .routers import auth as auth_router
-from .routers import suggestions
+from .routers import suggestions, system
 
 logging.basicConfig(
     level=logging.INFO,
@@ -53,11 +96,28 @@ async def _check_schema() -> None:
     change keeps the old shape, and fails later as a confusing 500 on whichever
     screen touches the difference. Say so at startup instead."""
     # One table per schema change worth detecting; add to it, never replace.
-    required = ("user_invites", "location_levels")
+    required = ("user_invites", "location_levels", "store_categories", "label_discoveries")
     missing = [
-        t for t in required
+        t
+        for t in required
         if not await db.fetchval("SELECT to_regclass($1) IS NOT NULL", f"public.{t}")
     ]
+    # Columns added to tables that already existed, which the check above
+    # cannot see. Same rule: add to it, never replace.
+    required_columns = (
+        ("store_settings", "onboarded_at"),
+        ("store_settings", "label_pairing_until"),
+        ("shelf_labels", "device_id"),
+    )
+    for table, column in required_columns:
+        if not await db.fetchval(
+            """SELECT EXISTS (SELECT 1 FROM information_schema.columns
+                               WHERE table_schema = 'public'
+                                 AND table_name = $1 AND column_name = $2)""",
+            table,
+            column,
+        ):
+            missing.append(f"{table}.{column}")
     if missing:
         raise RuntimeError(
             f"The database predates the current schema (no {', '.join(missing)}). Recreate it: "
@@ -81,32 +141,40 @@ async def _ensure_singletons() -> None:
         settings.mqtt_port,
         settings.mqtt_tls,
     )
-    await db.execute(
-        "INSERT INTO change_limits (id) VALUES (TRUE) ON CONFLICT (id) DO NOTHING"
-    )
+    await db.execute("INSERT INTO change_limits (id) VALUES (TRUE) ON CONFLICT (id) DO NOTHING")
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    from .ucp.profiles import check_configuration
+    check_configuration()
     await db.connect()
+    await migrations.apply()
     await _check_schema()
     await _ensure_singletons()
     await auth.bootstrap_user()
+    await cache.connect()
 
     stop = asyncio.Event()
     tasks = [
         asyncio.create_task(bus.run(stop), name="mqtt"),
+        asyncio.create_task(outbox.run(stop), name="outbox"),
         asyncio.create_task(_housekeeping(stop), name="housekeeping"),
+        asyncio.create_task(commerce_agent.run(stop), name="store-agent"),
+        asyncio.create_task(webhooks.run(stop), name="order-webhooks"),
     ]
     log.info("dashboard-api ready")
 
     try:
-        yield
+        async with agent_access.lifespan():  # the /mcp connector's transport
+            yield
     finally:
         stop.set()
         for t in tasks:
             t.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        await bus.ingest_pool.stop()
+        await cache.close()
         await db.disconnect()
 
 
@@ -121,6 +189,21 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+app.add_middleware(UCPMiddleware)
+# Outside shopping agents: the MCP connector at /mcp (commerce/agent_access) and the
+# public store pages (commerce/public_pages). Both go through the storefront binding, nothing else.
+agent_access.bind(app)
+app.middleware("http")(metrics.middleware)
+app.add_route("/metrics", metrics.scrape, methods=["GET"])
+# The demo catalogue's pictures, committed under infra/demo/images. Product rows
+# store the served path (/static/products/SKU-001.svg); the storefront makes it
+# absolute for outside agents and the console prefixes the API's origin.
+if commerce_demo.images_dir().is_dir():
+    app.mount(
+        "/static/products",
+        NoCacheStatic(directory=str(commerce_demo.images_dir())),
+        name="product_images",
+    )
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origin_list,
@@ -134,15 +217,32 @@ app.add_middleware(
 )
 
 for r in (
+    ucp_router,
+    commerce_admin.router,
+    commerce_agent.router,
+    catalog.router,
+    checkout.router,
+    wallet.router,
+    commerce_demo.router,
+    public_pages.router,
+    impact.router,
+    commerce_decisions.router,
+    offers.router,
+    offers.public,
+    operations.router,
+    supplier.router,
+    webhooks.router,
     auth_router.router,
     meta.router,
     dashboard.router,
     suggestions.router,
+    system.router,
     products.router,
     labels.router,
     locations.router,
     activity.router,
     rules.router,
+    categories.router,
     users.router,
     stream.router,
 ):
@@ -173,9 +273,23 @@ async def health() -> dict:
         database = False
 
     broker = bus.broker_state()
+    durable_queued = (
+        await db.fetchval("SELECT count(*) FROM message_outbox WHERE sent_at IS NULL")
+        if database
+        else None
+    )
     return {
         "status": "ok" if database else "degraded",
         "database": database,
-        "broker": broker | {"queued": bus.queued_count()},
+        "broker": broker | {"queued": durable_queued},
         "shelf_writes": "live" if broker.get("connected") else "queued",
     }
+
+
+@app.exception_handler(ValidationError)
+async def nested_body_error(_request: Request, exc: ValidationError) -> JSONResponse:
+    # Kind-specific proposals are validated after their discriminator is read.
+    return JSONResponse(
+        status_code=422,
+        content={"detail": [{"loc": list(e["loc"]), "msg": e["msg"]} for e in exc.errors()]},
+    )

@@ -5,7 +5,17 @@
   "description": "Published by the pricing agent to retail/proposal/{product_id}. QoS 1, NOT retained — a stale proposal reasoning about last week's market is worse than no proposal. This is a RECOMMENDATION, not a decision: the agent never publishes to retail/price. The dashboard evaluates each proposal against the product's policy and either auto-applies it or queues it for a human. Nothing reaches the shelf without passing through that gate.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["product_id", "proposed_price", "current_price", "currency", "decision_id", "reason_tag", "agent_version", "expires_at", "ts"],
+  "required": [
+    "product_id",
+    "proposed_price",
+    "current_price",
+    "currency",
+    "decision_id",
+    "reason_tag",
+    "agent_version",
+    "expires_at",
+    "ts"
+  ],
   "properties": {
     "product_id": {
       "type": "string",
@@ -25,7 +35,9 @@
     },
     "currency": {
       "type": "string",
-      "enum": ["USD"]
+      "enum": [
+        "USD"
+      ]
     },
     "decision_id": {
       "type": "string",
@@ -45,11 +57,25 @@
     "expires_at": {
       "type": "string",
       "format": "date-time",
-      "description": "After this instant an undecided proposal lapses and the shelf keeps its approved price. Required, not optional: an agent that cannot say how long its reasoning holds has not finished reasoning."
+      "description": "After this instant an undecided proposal lapses and the shelf keeps its approved price. Required, not optional: an agent that cannot say how long its reasoning holds has not finished reasoning. Informational: the dashboard never lapses a suggestion; it leaves the queue only by a decision or a newer, different proposal for the same product."
     },
     "ts": {
       "type": "string",
       "format": "date-time"
+    },
+    "confidence": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "rationale": {
+      "type": "string",
+      "maxLength": 1000
+    },
+    "headline": {
+      "type": "string",
+      "maxLength": 60,
+      "description": "One line a manager can scan in the queue: what happened and which way the price goes, for example 'Demand spike, price up' or 'Overstock, risk of spoiling, price cut'. Optional; the dashboard falls back to reason_tag."
     }
   },
   "examples": [

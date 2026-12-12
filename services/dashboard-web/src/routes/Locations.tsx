@@ -1,19 +1,18 @@
-/* 12 Locations — the store's layout, what sits in each position, and which
- * products live where.
+/* 12 Locations — the store's layout, and which products live where.
  *
  * **The levels are the store's own.** On a new store this screen is the first
  * stop: a manager names the levels (Zone › Aisle › Bay by default, a Floor on
  * top for a bigger store), and until they have, nothing else — locations or
  * products — can be added. Every label on this screen reads those names; none
- * is hard-coded. Positions (the slot a label hangs in, coded like "A3-04",
- * which is what staff say out loud) go on the lowest level.
+ * is hard-coded.
  *
- * Products are linked here too: a catalogue is usually entered first and then
- * placed, so "Products here" shows what lives under the selection and lets an
- * editor add products to it in bulk.
+ * Products are placed here: a catalogue is usually entered first and then
+ * placed, at any level, and a product may be in several places. The page is
+ * the selection's header, the locations inside it (to drill in), and the
+ * products in it, with "Add products here".
  *
- * **Deleting is the dangerous action.** One zone takes its aisles, its bays,
- * every position under them, and the position off every label in them. The
+ * **Deleting is the dangerous action.** One zone takes its aisles and bays,
+ * and takes every product in them out of them. The
  * confirmation shows the real figures and echoes them back; the server
  * recomputes and refuses if they have moved, so a stale confirmation cannot
  * act on numbers nobody saw.
@@ -23,31 +22,28 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api, ApiError } from '../lib/api';
 import {
-  isManagerRole, labelDisplayName, levelCount, levelName, levelPath, money, plural,
-  relative, withArticle,
+  isManagerRole, levelCount, levelName, levelPath, plural, withArticle,
 } from '../lib/format';
 import { useResource } from '../lib/useStream';
 import { usePageChrome, useShell, useStreamEvents } from '../components/AppShell';
 import {
   Button, CategoryPill, ConfirmModal, EmptyState, ErrorState, Icon, Modal, SearchInput,
-  SkeletonRows, StatusTag, Tree,
+  SkeletonRows, Tree,
 } from '../components/ui';
 import { DEFAULT_LEVELS, LevelsEditor } from '../components/LevelsEditor';
-import type { LocationImpact, LocationNode, LocationSlot, Product } from '../lib/types';
+import type { LocationImpact, LocationNode, Product, ProductPlace } from '../lib/types';
 import type { TreeNode } from '../components/ui';
 import s from './Locations.module.css';
 
 export function Locations() {
-  const navigate = useNavigate();
   const { user, toast, reloadMeta } = useShell();
   const canEdit = isManagerRole(user.role);
-  // Linking products is a catalogue edit, which staff may make.
+  // Placing products is a catalogue edit, which staff may make.
   const canLink = user.role !== 'viewer';
 
   const [selected, setSelected] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [treeQ, setTreeQ] = useState('');
-  const [slotQ, setSlotQ] = useState('');
   const [busy, setBusy] = useState(false);
 
   // `addFor === null` legitimately means "add a zone at the top", so the dialog
@@ -55,15 +51,13 @@ export function Locations() {
   const [addVisible, setAddVisible] = useState(false);
   const [addFor, setAddFor] = useState<LocationNode | null>(null);
   const [addName, setAddName] = useState('');
-  const [addSlotFor, setAddSlotFor] = useState<LocationNode | null>(null);
-  const [slotCode, setSlotCode] = useState('');
   const [renaming, setRenaming] = useState<LocationNode | null>(null);
   const [renameTo, setRenameTo] = useState('');
   const [deleting, setDeleting] = useState<LocationNode | null>(null);
   const [impact, setImpact] = useState<LocationImpact | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [editingLevels, setEditingLevels] = useState(false);
-  const [linkOpen, setLinkOpen] = useState(false);
+  const [addingProducts, setAddingProducts] = useState(false);
 
   const res = useResource(() => api.locations(), []);
   useStreamEvents(['locations', 'labels', 'price', 'products'], res.reload);
@@ -87,7 +81,6 @@ export function Locations() {
     }).catch(() => undefined);
 
   const tree = res.data?.tree ?? [];
-  const allSlots = res.data?.slots ?? [];
 
   // Open every zone the first time the tree arrives, so the screen does not
   // land on a column of collapsed rows.
@@ -107,29 +100,6 @@ export function Locations() {
 
   const selectedNode = selected ? byId.get(selected) ?? null : null;
 
-  /** The ids under the selection, so the slot table can show a whole branch. */
-  const subtreeIds = useMemo(() => {
-    const ids = new Set<string>();
-    const walk = (n: LocationNode) => { ids.add(n.location_id); n.children.forEach(walk); };
-    if (selectedNode) walk(selectedNode);
-    return ids;
-  }, [selectedNode]);
-
-  const slots = useMemo(() => {
-    const scoped = selectedNode
-      ? allSlots.filter((x) => subtreeIds.has(x.location_id))
-      : allSlots;
-    const needle = slotQ.trim().toLowerCase();
-    if (!needle) return scoped;
-    return scoped.filter((x) =>
-      [x.slot_code, x.product_name, x.label_id, x.brand, x.path]
-        .filter(Boolean)
-        .join(' ')
-        .toLowerCase()
-        .includes(needle),
-    );
-  }, [allSlots, selectedNode, subtreeIds, slotQ]);
-
   // Filtering the tree expands everything, because a match three levels down is
   // invisible otherwise.
   const treeNodes: TreeNode[] = useMemo(() => {
@@ -141,10 +111,8 @@ export function Locations() {
       return {
         id: n.location_id,
         label: n.name,
-        meta:
-          n.descendant_slots === 0
-            ? 'Empty'
-            : `${n.descendant_filled}/${n.descendant_slots}`,
+        // Products in it and everything inside it, each counted once.
+        meta: String(n.descendant_products),
         children: kids,
       };
     };
@@ -230,6 +198,14 @@ export function Locations() {
   const totals = res.data.totals;
   const childKind = childLevel(selectedNode);
   const topLevel = levelName(levels, 1);
+  /** The locations one level inside the selection (the top level for the
+   *  whole store), and how many products the selection holds. */
+  const inside = selectedNode ? selectedNode.children : tree;
+  const productsIn = selectedNode ? selectedNode.descendant_products : totals.products;
+  const openNode = (n: LocationNode) => {
+    if (n.parent_id) setExpanded((p) => new Set(p).add(n.parent_id!));
+    setSelected(n.location_id);
+  };
 
   return (
     <div className={s.layout}>
@@ -299,9 +275,7 @@ export function Locations() {
             onClick={() => setSelected(null)}
           >
             Whole store
-            <span className={s.wholeStoreMeta}>
-              {totals.slots - totals.empty_slots}/{totals.slots}
-            </span>
+            <span className={s.wholeStoreMeta}>{totals.products}</span>
           </button>
 
           <Tree
@@ -344,20 +318,6 @@ export function Locations() {
                             +
                           </button>
                         )}
-                        {real.depth === lowest && (
-                          <button
-                            type="button"
-                            className={s.treeAction}
-                            title="Add position"
-                            onClick={() => {
-                              setAddSlotFor(real);
-                              setSlotCode('');
-                              setFormError(null);
-                            }}
-                          >
-                            ▦
-                          </button>
-                        )}
                         <button
                           type="button"
                           className={s.treeAction}
@@ -392,7 +352,6 @@ export function Locations() {
           </span>
           {levels
             .map((l) => levelCount(totals.by_depth[String(l.depth)] ?? 0, l.name))
-            .concat(`${totals.slots} ${plural(totals.slots, 'position')}`)
             .join(' · ')}
         </div>
       </aside>
@@ -404,11 +363,13 @@ export function Locations() {
             <span className="monoLabel">{selectedNode ? selectedNode.path : 'Whole store'}</span>
             <h2 className={s.selName}>{selectedNode ? selectedNode.name : 'Whole store'}</h2>
             <span className={s.selSub}>
-              {selectedNode ? selectedNode.level_name : 'Every position'} ·{' '}
-              {slots.length} {plural(slots.length, 'position')}
-              {selectedNode && selectedNode.descendant_slots !== slots.length && !slotQ
-                ? ` of ${selectedNode.descendant_slots}`
-                : ''}
+              {[
+                selectedNode ? selectedNode.level_name : null,
+                `${productsIn} ${plural(productsIn, 'product')}`,
+                childKind ? levelCount(inside.length, childKind) : null,
+              ]
+                .filter(Boolean)
+                .join(' · ')}
             </span>
           </div>
 
@@ -428,99 +389,70 @@ export function Locations() {
                   Add {childKind.toLowerCase()}
                 </Button>
               )}
-              {selectedNode && selectedNode.depth === lowest && (
-                <Button
-                  size="toolbar"
-                  onClick={() => {
-                    setAddSlotFor(selectedNode);
-                    setSlotCode('');
-                    setFormError(null);
-                  }}
-                >
-                  Add position
-                </Button>
-              )}
             </div>
           )}
         </section>
 
-        <section className={`card ${s.slotCard}`}>
-          <div className={s.slotToolbar}>
-            <SearchInput
-              value={slotQ}
-              onChange={setSlotQ}
-              placeholder={selectedNode ? `Search inside ${selectedNode.name}` : 'Search every position'}
-              width="280px"
-              aria-label="Search positions"
-            />
-            <span className={s.slotCount}>
-              {slots.length} {plural(slots.length, 'position')}
-            </span>
-          </div>
-
-          {slots.length === 0 ? (
-            <div className={s.slotEmpty}>
-              <p className={s.slotEmptyTitle}>
-                {slotQ ? 'No position here matches that.' : 'No positions here yet'}
-              </p>
-              {!slotQ && (
-                <p className={s.slotEmptyBody}>
-                  {selectedNode && selectedNode.depth !== lowest
-                    ? `Positions go on ${withArticle(levelName(levels, lowest).toLowerCase())}. Select one, or add one inside ${selectedNode.name}.`
-                    : 'Add one, and a label can be paired to it from the Shelf labels screen.'}
+        {/* What is inside the selection, to drill into. Not on the lowest
+            level, which has nothing inside it. */}
+        {childKind && (
+          <section className={`card ${s.slotCard}`}>
+            <div className={s.productsHead}>
+              <div>
+                <h3 className={s.productsTitle}>
+                  {selectedNode ? `Inside ${selectedNode.name}` : capitalise(levelCount(2, topLevel).slice(2))}
+                </h3>
+                <p className={s.productsSub}>
+                  {inside.length
+                    ? `Select one to see its products.`
+                    : `No ${levelCount(2, childKind).slice(2)} yet.`}
                 </p>
-              )}
+              </div>
             </div>
-          ) : (
-            <div className={s.scroller}>
-              <table className={s.table}>
-                <thead>
-                  <tr>
-                    <th className={`${s.th} ${s.thFirst}`}>Position</th>
-                    {!selectedNode || selectedNode.depth !== lowest ? (
-                      <th className={s.th}>Where</th>
-                    ) : null}
-                    <th className={s.th}>Product</th>
-                    <th className={s.th}>Category</th>
-                    <th className={`${s.th} ${s.right}`}>Price</th>
-                    <th className={s.th}>Label</th>
-                    <th className={`${s.th} ${s.thLast}`}>Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {slots.map((slot) => (
-                    <SlotRow
-                      key={slot.slot_code}
-                      slot={slot}
-                      showWhere={!selectedNode || selectedNode.depth !== lowest}
-                      onOpen={() => slot.label_id && navigate(`/labels/${slot.label_id}`)}
-                    />
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </section>
+            {inside.length > 0 && (
+              <ul className={s.subList}>
+                {inside.map((c) => {
+                  const grandKind = childLevel(c);
+                  return (
+                    <li key={c.location_id}>
+                      <button type="button" className={s.subRow} onClick={() => openNode(c)}>
+                        <span className={s.subName}>{c.name}</span>
+                        <span className={s.subMeta}>
+                          {grandKind ? levelCount(c.children.length, grandKind) : ''}
+                        </span>
+                        <span className={s.subCount}>
+                          {c.descendant_products} {plural(c.descendant_products, 'product')}
+                        </span>
+                        <span className={s.subChevron} aria-hidden="true">›</span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
+        )}
 
         <ProductsHere
           node={selectedNode}
           canLink={canLink}
-          onAdd={() => setLinkOpen(true)}
+          lowest={lowest}
+          lowestName={levelName(levels, lowest)}
+          onAdd={() => setAddingProducts(true)}
         />
       </div>
 
       {addModal()}
-      {slotModal()}
       {renameModal()}
       {deleteModal()}
       {levelsModal()}
-      {linkOpen && selectedNode && (
-        <LinkProductsModal
+      {addingProducts && selectedNode && (
+        <AddProductsHereModal
           node={selectedNode}
-          onClose={() => setLinkOpen(false)}
-          onLinked={(n) => {
-            setLinkOpen(false);
-            toast(`${n} ${plural(n, 'product')} linked to ${selectedNode.name}.`);
+          onClose={() => setAddingProducts(false)}
+          onAdded={(n) => {
+            setAddingProducts(false);
+            toast(`${n} ${plural(n, 'product')} added to ${selectedNode.name}.`);
             res.reload();
             reloadMeta();
           }}
@@ -612,52 +544,6 @@ export function Locations() {
     );
   }
 
-  function slotModal() {
-    if (!addSlotFor) return null;
-    return (
-      <Modal
-        title="Add a position"
-        subtitle={`On ${addSlotFor.path}`}
-        onClose={() => { setAddSlotFor(null); setFormError(null); }}
-        footer={
-          <>
-            <Button variant="secondary" onClick={() => setAddSlotFor(null)}>Cancel</Button>
-            <Button
-              busy={busy}
-              aria-disabled={!slotCode.trim() || undefined}
-              onClick={() =>
-                run(async () => {
-                  await api.createSlot(addSlotFor.location_id, slotCode.trim().toUpperCase());
-                  toast(`${slotCode.trim().toUpperCase()} added to ${addSlotFor.name}.`);
-                  setAddSlotFor(null);
-                }).catch(() => undefined)
-              }
-            >
-              Add position
-            </Button>
-          </>
-        }
-      >
-        <div className={s.modalBody}>
-          <label className={s.fieldLabel} htmlFor="slot-code">Position code</label>
-          <input
-            id="slot-code"
-            data-autofocus
-            className={`field ${s.monoInput}`}
-            value={slotCode}
-            placeholder="A3-04"
-            onChange={(e) => setSlotCode(e.target.value.toUpperCase())}
-          />
-          <span className={s.fieldHint}>
-            What staff say out loud. It has to be unique across the whole store,
-            because it is what a label is paired to.
-          </span>
-          {formError && <p className={s.formError} role="alert">{formError}</p>}
-        </div>
-      </Modal>
-    );
-  }
-
   function renameModal() {
     if (!renaming) return null;
     return (
@@ -710,18 +596,13 @@ export function Locations() {
         onConfirm={() => {
           if (!impact) return;
           run(async () => {
-            const result = await api.deleteLocation(deleting.location_id, {
+            await api.deleteLocation(deleting.location_id, {
               slots: impact.slots,
               labels: impact.labels,
               products: impact.products,
             });
             if (selected === deleting.location_id) setSelected(null);
-            toast(
-              result.labels_cleared.length
-                ? `${deleting.name} deleted. ${result.labels_cleared.length} ${plural(result.labels_cleared.length, 'label')} no longer has a position.`
-                : `${deleting.name} deleted.`,
-              result.labels_cleared.length ? 'bad' : 'ok',
-            );
+            toast(`${deleting.name} deleted.`);
             setDeleting(null);
             setImpact(null);
           }).catch(() => undefined);
@@ -732,29 +613,24 @@ export function Locations() {
           ) : (
             <>
               <p>
-                This removes <strong>{impact.locations - 1}</strong>{' '}
-                {plural(impact.locations - 1, 'location')} underneath it and{' '}
-                <strong>{impact.slots}</strong> {plural(impact.slots, 'position')}.
+                {impact.locations > 1 ? (
+                  <>
+                    This also removes the <strong>{impact.locations - 1}</strong>{' '}
+                    {plural(impact.locations - 1, 'location')} inside it.
+                  </>
+                ) : (
+                  'Nothing else is inside it.'
+                )}
               </p>
-              {impact.labels > 0 ? (
-                <p>
-                  <strong>{impact.labels}</strong>{' '}
-                  {plural(impact.labels, 'shelf label')} will lose its position.
-                  The {impact.labels === 1 ? 'label keeps' : 'labels keep'} showing
-                  whatever {impact.labels === 1 ? 'it was' : 'they were'} last sent
-                  — nothing is published, and the pairing to a product is not
-                  touched.
-                </p>
-              ) : (
-                <p>No shelf label is affected.</p>
-              )}
-              {impact.products > 0 && (
+              {impact.products > 0 ? (
                 <p>
                   <strong>{impact.products}</strong>{' '}
-                  {plural(impact.products, 'product')} linked here will become{' '}
-                  <strong>unassigned</strong>. They stay in the catalogue and can
-                  be linked somewhere else.
+                  {plural(impact.products, 'product')} in it will be taken out of
+                  it. They stay in the catalogue and in any other place they are
+                  in, and can be added somewhere else.
                 </p>
+              ) : (
+                <p>No product is in it.</p>
               )}
               <p className={s.confirmNote}>
                 These figures are rechecked when you confirm. If somebody changes
@@ -769,60 +645,21 @@ export function Locations() {
   }
 }
 
-function SlotRow({
-  slot,
-  showWhere,
-  onOpen,
-}: {
-  slot: LocationSlot;
-  showWhere: boolean;
-  onOpen: () => void;
-}) {
-  const filled = !!slot.label_id;
-  return (
-    <tr className={s.row} data-clickable={filled || undefined} onClick={onOpen}>
-      <td className={`${s.td} ${s.codeCell}`}>{slot.slot_code}</td>
-      {showWhere && <td className={`${s.td} ${s.whereCell}`}>{slot.path}</td>}
-      <td className={s.td}>
-        {slot.product_name ?? <span className={s.none}>No product yet</span>}
-      </td>
-      <td className={s.td}>
-        {slot.category ? <CategoryPill category={slot.category} /> : <span className={s.none}>—</span>}
-      </td>
-      <td className={`${s.td} ${s.right} ${s.priceCell}`}>{money(slot.current_price)}</td>
-      <td className={s.td}>
-        {filled ? (
-          <span className={s.labelCell}>
-            <span className={s.mono}>{slot.label_id}</span>
-            <span className={s.labelKind}>{labelDisplayName(slot.label_kind)}</span>
-          </span>
-        ) : (
-          <span className={s.none}>Not paired</span>
-        )}
-      </td>
-      <td className={s.td}>
-        {filled ? (
-          <span className={s.statusCell}>
-            <StatusTag status={slot.label_status ?? 'unassigned'} />
-            <span className={s.seen}>{relative(slot.last_seen_at)}</span>
-          </span>
-        ) : (
-          <StatusTag status="unassigned" label="Empty" />
-        )}
-      </td>
-    </tr>
-  );
-}
-
-/** The products linked to the selection and everything under it — or, with
- *  the whole store selected, the ones not linked anywhere yet. */
+/** The products placed in the selection or anywhere under it. With the whole
+ *  store selected, the ones not in any location yet. A product may be in
+ *  several places, so adding it here never takes it out of another. */
 function ProductsHere({
   node,
   canLink,
+  lowest,
+  lowestName,
   onAdd,
 }: {
   node: LocationNode | null;
   canLink: boolean;
+  /** The lowest level's depth and name ("Bay"): the most exact place. */
+  lowest: number;
+  lowestName: string;
   onAdd: () => void;
 }) {
   const navigate = useNavigate();
@@ -836,14 +673,45 @@ function ProductsHere({
   const rows = res.data?.rows ?? [];
   const total = res.data?.total ?? 0;
 
-  const unlink = async (p: Product) => {
+  const inside = useMemo(() => {
+    const ids = new Set<string>();
+    const walk = (n: LocationNode) => { ids.add(n.location_id); n.children.forEach(walk); };
+    if (node) walk(node);
+    return ids;
+  }, [node]);
+
+  /** The lowest-level locations inside the selection, for "Choose bay": a
+   *  product placed in the aisle itself can be narrowed to one of them. */
+  const bays = useMemo(() => {
+    const out: LocationNode[] = [];
+    const walk = (n: LocationNode) => {
+      if (n.depth === lowest) out.push(n);
+      n.children.forEach(walk);
+    };
+    node?.children.forEach(walk);
+    return out;
+  }, [node, lowest]);
+
+  const moveTo = async (p: Product, bay: LocationNode) => {
+    if (!node) return;
     try {
-      await api.setProductsLocation([p.product_id], null);
-      toast(`${p.name} is no longer linked to a location.`);
+      await api.moveProduct(node.location_id, p.product_id, bay.location_id);
+      toast(`${p.name} moved to ${bay.name}.`);
       res.reload();
       reloadMeta();
     } catch (err) {
-      toast(err instanceof ApiError ? err.message : 'Could not unlink it.', 'bad');
+      toast(err instanceof ApiError ? err.message : 'Could not move it.', 'bad');
+    }
+  };
+
+  const remove = async (p: Product, place: ProductPlace) => {
+    try {
+      await api.removeProductFromLocation(place.location_id, p.product_id);
+      toast(`${p.name} is no longer in ${place.path}.`);
+      res.reload();
+      reloadMeta();
+    } catch (err) {
+      toast(err instanceof ApiError ? err.message : 'Could not take it out.', 'bad');
     }
   };
 
@@ -852,14 +720,14 @@ function ProductsHere({
       <div className={s.productsHead}>
         <div>
           <h3 className={s.productsTitle}>
-            {node ? `Products in ${node.name}` : 'Products not linked to a location'}
+            {node ? `Products in ${node.name}` : 'Products not in a location'}
           </h3>
           <p className={s.productsSub}>
             {node
               ? `${total} ${plural(total, 'product')}, including everything inside it.`
               : total
                 ? 'Select a location on the left, then add products to it.'
-                : 'Every product is linked to a location.'}
+                : 'Every product is in a location.'}
           </p>
         </div>
         {node && canLink && (
@@ -876,7 +744,7 @@ function ProductsHere({
       ) : rows.length === 0 ? (
         <div className={s.slotEmpty}>
           <p className={s.slotEmptyTitle}>
-            {node ? 'No products here yet' : 'Nothing waiting to be linked'}
+            {node ? 'No products here yet' : 'Nothing waiting to be placed'}
           </p>
         </div>
       ) : (
@@ -887,8 +755,7 @@ function ProductsHere({
                 <th className={`${s.th} ${s.thFirst}`}>Product</th>
                 <th className={s.th}>SKU</th>
                 <th className={s.th}>Category</th>
-                {node && <th className={s.th}>Where</th>}
-                <th className={`${s.th} ${s.thLast}`} />
+                <th className={`${s.th} ${s.thLast}`}>{node ? 'Where' : 'Labels'}</th>
               </tr>
             </thead>
             <tbody>
@@ -899,23 +766,59 @@ function ProductsHere({
                   data-clickable
                   onClick={() => navigate(`/products/${p.product_id}`)}
                 >
-                  <td className={s.td}>{p.name}</td>
+                  <td className={`${s.td} ${s.tdFirst}`}>{p.name}</td>
                   <td className={`${s.td} ${s.mono}`}>{p.sku ?? '—'}</td>
                   <td className={s.td}>
                     {p.category ? <CategoryPill category={p.category} /> : <span className={s.none}>—</span>}
                   </td>
-                  {node && <td className={`${s.td} ${s.whereCell}`}>{p.location_path}</td>}
-                  <td className={`${s.td} ${s.right}`}>
-                    {node && canLink && (
-                      <button
-                        type="button"
-                        className={s.unlinkBtn}
-                        onClick={(e) => { e.stopPropagation(); unlink(p); }}
-                      >
-                        Unlink
-                      </button>
-                    )}
-                  </td>
+                  {node ? (
+                    <td className={`${s.td} ${s.tdLast} ${s.whereCell}`}>
+                      {p.locations
+                        .filter((place) => inside.has(place.location_id))
+                        .map((place) => (
+                          <div key={place.location_id} className={s.placeLine}>
+                            <span>{relativePlace(node, place)}</span>
+                            {/* In the selection itself, not one of its bays:
+                                offer the bays inside it. */}
+                            {canLink && place.location_id === node.location_id && bays.length > 0 && (
+                              <select
+                                className={`field ${s.chooseBay}`}
+                                value=""
+                                aria-label={`Choose ${lowestName.toLowerCase()} for ${p.name}`}
+                                onClick={(e) => e.stopPropagation()}
+                                onChange={(e) => {
+                                  const bay = bays.find((b) => b.location_id === e.target.value);
+                                  if (bay) moveTo(p, bay);
+                                }}
+                              >
+                                <option value="">Choose {lowestName.toLowerCase()}</option>
+                                {bays.map((b) => (
+                                  <option key={b.location_id} value={b.location_id}>
+                                    {relativePlace(node, { location_id: b.location_id, path: b.path })}
+                                  </option>
+                                ))}
+                              </select>
+                            )}
+                            {canLink && (
+                              <button
+                                type="button"
+                                className={s.unlinkBtn}
+                                title={`Take ${p.name} out of ${place.path}`}
+                                onClick={(e) => { e.stopPropagation(); remove(p, place); }}
+                              >
+                                Remove
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                    </td>
+                  ) : (
+                    <td className={`${s.td} ${s.tdLast}`}>
+                      {p.label_count
+                        ? `${p.label_count} ${plural(p.label_count, 'label')}`
+                        : <span className={s.none}>No label yet</span>}
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>
@@ -926,19 +829,19 @@ function ProductsHere({
   );
 }
 
-/** Pick products and link them all to one location. Defaults to the ones not
- *  linked anywhere, which is the common case right after a catalogue import. */
-function LinkProductsModal({
+/** Pick products and put them all in one location. Defaults to the ones in no
+ *  location, which is the common case right after a catalogue import. */
+function AddProductsHereModal({
   node,
   onClose,
-  onLinked,
+  onAdded,
 }: {
   node: LocationNode;
   onClose: () => void;
-  onLinked: (count: number) => void;
+  onAdded: (count: number) => void;
 }) {
   const [q, setQ] = useState('');
-  const [onlyUnlinked, setOnlyUnlinked] = useState(true);
+  const [onlyUnplaced, setOnlyUnplaced] = useState(true);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -947,13 +850,14 @@ function LinkProductsModal({
     () =>
       api.products({
         q: q.trim() || undefined,
-        location: onlyUnlinked ? 'unassigned' : undefined,
+        location: onlyUnplaced ? 'unassigned' : undefined,
         page_size: 100,
         sort: 'name',
       }),
-    [q, onlyUnlinked],
+    [q, onlyUnplaced],
   );
   const rows = res.data?.rows ?? [];
+  const isHere = (p: Product) => p.locations.some((l) => l.location_id === node.location_id);
 
   const toggle = (id: string) =>
     setPicked((prev) => {
@@ -962,15 +866,15 @@ function LinkProductsModal({
       return next;
     });
 
-  const link = async () => {
+  const add = async () => {
     if (picked.size === 0) return;
     setBusy(true);
     setError(null);
     try {
-      const result = await api.setProductsLocation([...picked], node.location_id);
-      onLinked(result.count);
+      const result = await api.placeProducts(node.location_id, [...picked]);
+      onAdded(result.count);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Could not link them.');
+      setError(err instanceof ApiError ? err.message : 'Could not add them.');
     } finally {
       setBusy(false);
     }
@@ -979,14 +883,14 @@ function LinkProductsModal({
   return (
     <Modal
       title={`Add products to ${node.name}`}
-      subtitle={node.path}
+      subtitle={`${node.path}. A product can be in several places; this adds one.`}
       width={600}
       onClose={onClose}
       footer={
         <>
           <Button variant="secondary" onClick={onClose}>Cancel</Button>
-          <Button busy={busy} aria-disabled={picked.size === 0 || undefined} onClick={link}>
-            {picked.size ? `Link ${picked.size} ${plural(picked.size, 'product')}` : 'Link products'}
+          <Button busy={busy} aria-disabled={picked.size === 0 || undefined} onClick={add}>
+            {picked.size ? `Add ${picked.size} ${plural(picked.size, 'product')}` : 'Add products'}
           </Button>
         </>
       }
@@ -1002,10 +906,10 @@ function LinkProductsModal({
           <label className={s.linkToggle}>
             <input
               type="checkbox"
-              checked={onlyUnlinked}
-              onChange={(e) => setOnlyUnlinked(e.target.checked)}
+              checked={onlyUnplaced}
+              onChange={(e) => setOnlyUnplaced(e.target.checked)}
             />
-            Only products not linked yet
+            Only products not in a location yet
           </label>
         </div>
 
@@ -1014,28 +918,50 @@ function LinkProductsModal({
             <SkeletonRows rows={4} columns={2} />
           ) : rows.length === 0 ? (
             <p className={s.slotEmptyBody}>
-              {onlyUnlinked
-                ? 'Every product is already linked somewhere. Untick the box to move one here.'
+              {onlyUnplaced
+                ? 'Every product is in a location already. Untick the box to add one here as well.'
                 : 'No product matches that.'}
             </p>
           ) : (
-            rows.map((p) => (
-              <label key={p.product_id} className={s.linkRow}>
-                <input
-                  type="checkbox"
-                  checked={picked.has(p.product_id)}
-                  onChange={() => toggle(p.product_id)}
-                />
-                <span className={s.linkName}>{p.name}</span>
-                <span className={s.linkWhere}>
-                  {p.location_path ?? 'Not linked'}
-                </span>
-              </label>
-            ))
+            rows.map((p) => {
+              const here = isHere(p);
+              return (
+                <label key={p.product_id} className={s.linkRow} data-disabled={here || undefined}>
+                  <input
+                    type="checkbox"
+                    disabled={here}
+                    checked={here || picked.has(p.product_id)}
+                    onChange={() => toggle(p.product_id)}
+                  />
+                  <span className={s.linkName}>{p.name}</span>
+                  <span className={s.linkWhere} title={p.location_paths.join('\n') || undefined}>
+                    {here
+                      ? 'Already here'
+                      : p.location_paths.length
+                        ? p.location_paths.length > 1
+                          ? `${p.location_paths[0]} +${p.location_paths.length - 1}`
+                          : p.location_paths[0]
+                        : 'Not in a location'}
+                  </span>
+                </label>
+              );
+            })
           )}
         </div>
         {error && <p className={s.formError} role="alert">{error}</p>}
       </div>
     </Modal>
   );
+}
+
+/** Where a place is, said from the selection: "Here", or the path below it
+ *  ("Bay F2"), since the header already names the selection. */
+function relativePlace(node: LocationNode, place: ProductPlace): string {
+  if (place.location_id === node.location_id) return 'Here';
+  const prefix = `${node.path} › `;
+  return place.path.startsWith(prefix) ? place.path.slice(prefix.length) : place.path;
+}
+
+function capitalise(word: string): string {
+  return word.charAt(0).toUpperCase() + word.slice(1);
 }

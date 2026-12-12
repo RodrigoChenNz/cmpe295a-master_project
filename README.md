@@ -1,11 +1,14 @@
 # Multi-Agent System for Dynamic Retail Pricing with Edge-IoT Integration
 
-SJSU CMPE 295A/295B master's project. Advisor: Prof. Vidyacharan Bhaskar.
+SJSU CMPE 295A/295B master's project. Advisor: Prof. Vidhyacharan Bhaskar.
 
-An RL agent **recommends** retail prices in real time, each recommendation carrying a
-SHAP-based explanation. A store manager approves, overrides or rejects it — or delegates the
-small ones to a standing policy. The approved price lands in two places: the manager's
-dashboard, and the 16x2 LCD at the shelf edge.
+**ShelfIQ** is a store platform run by an agent and governed by its owner. A rule-based
+pricing agent **recommends** retail prices, each recommendation carrying an additive
+explanation that is exact by construction (season, competitor prices, demand, stock,
+owner limits, rounding). A store manager approves, overrides or rejects it — or delegates
+the small ones to a standing policy. The approved price lands in three places: the
+manager's console, the shelf label at the edge (16x2 LCD or e-ink), and the online store,
+where outside shopping agents can search, haggle for bulk prices and check out.
 
 **The agent never sets a price.** Nothing reaches a shelf that a human did not approve or
 explicitly delegate, and every one of those decisions is logged with a name against it. That
@@ -14,14 +17,44 @@ is what makes the explanation load-bearing rather than decorative: the manager r
 
 **Team:** Het Bhalala · Rodrigo Chen · Parth Gala · Aruna Samhitha Mutyala
 
+**Rebuilding the project from scratch?** Start with [docs/RECREATE.md](docs/RECREATE.md): parts list, wiring, software setup and firmware.
+
+## What the demo shows
+
+One command brings up the whole store on a laptop (`python tools/dev.py up`, or `make software`):
+
+- **A storefront and a nightly store agent.** The agent researches the market (two mock
+  competitor stores, MegaMart and QuickShop, price our catalogue every day), syncs forecasts,
+  proposes prices with an explanation per factor, suggests reorders and listings, and closes
+  the books. Everything lands in one decisions inbox for the owner to approve, amend or reject.
+- **Outside agents can shop.** `agents/shopper` is a Claude agent that discovers the store,
+  compares prices with the competitors, haggles for a bulk price, pays from a demo wallet and
+  asks the store why a price is what it is. Any visitor can run it from a terminal.
+- **Impact, live.** Margin gained, procurement protected and value passed to customers from
+  the agent's approved decisions; a sales counter and inbox alerts in the header.
+- **Production tenets on a laptop.** A durable outbox for prices, a shared read cache, a keyed
+  worker pool for shelf messages, Prometheus metrics with a Grafana dashboard, and a load-test
+  button. `POST /api/demo/reset` puts the store back to its baseline between visitors.
+
+The booth runbook is [docs/DEMO.md](docs/DEMO.md), the hosted deployment is
+[docs/CLOUD.md](docs/CLOUD.md). The software guide
+([docs/SOFTWARE.md](docs/SOFTWARE.md)) covers the pipeline, TLS, recovery and limitations;
+[docs/COMMERCE.md](docs/COMMERCE.md) covers the store, the agent and the UCP binding.
+
+The pipeline lives in `retail/`: simulator → seasonal forecast → rule-based pricing with an
+exact additive explanation → owner approval → durable MQTT delivery → confirmed display.
+Forecast experiments compare mean, seasonal, Prophet and LSTM on chronological held-out data
+(`make forecast`). Software tests use a separate PostgreSQL database and a real Mosquitto
+broker. Real-store validation remains future work.
+
 ## Architecture
 
 ```
 L5  Manager Dashboard    React + FastAPI + Postgres        Rodrigo
-L4  AI Backend           RL pricing agent · SHAP · forecaster   Parth, Aruna
+L4  AI Backend           rule-based pricing agent · exact explanations · forecaster   Parth, Aruna
 L3  Message Bus          Mosquitto (MQTT v5)               shared
-L2  Edge Gateway         MSP432 LaunchPad · ESP32          Het
-L1  Physical Display     16x2 LCD · Heltec E213 e-ink      Het
+L2  Edge Nodes           LoRa gateway + USB bridge · ESP32 Wi-Fi
+L1  Physical Display     Heltec E213 e-ink (LoRa) · 16x2 LCD (Wi-Fi)
 ```
 
 The layers never call each other's functions — they exchange JSON over MQTT. Those payload
@@ -30,13 +63,31 @@ shapes live in [`contracts/`](contracts/) and are the real interface between the
 
 ## Quick start
 
-Host prerequisites: Docker Desktop, Node 20+, and `uv` (which supplies Python 3.11 itself):
+Host prerequisites: Docker Desktop and Python 3.11+ (for the helper scripts and the shopper
+agent). `make` is optional: `python tools/dev.py` runs the same commands on Windows.
+
+**The complete store on a teammate's laptop**, from a clean clone:
 
 ```bash
-brew install uv && uv python install 3.11
+python -m venv .venv && .venv/Scripts/pip install -r requirements-api.txt -r agents/shopper/requirements.txt   # Windows
+python3 -m venv .venv && .venv/bin/pip install -r requirements-api.txt -r agents/shopper/requirements.txt      # macOS / Linux
+python tools/dev.py up              # creates .env from .env.example, builds and starts everything
+python tools/dev.py reset --run     # baseline catalogue, then one nightly run so the inbox has suggestions
+python tools/dev.py shopper         # the Claude shopper agent in its own container, once ANTHROPIC_API_KEY is in .env
 ```
 
-Then, from a clean clone:
+Everything runs in Docker: PostgreSQL, Mosquitto, Redis, the API, the console, the four
+pipeline workers, the mock competitors, the shopper, and (with `--observe`) Prometheus and
+Grafana. The `tools/*.py` scripts are thin wrappers that call the API from the host.
+
+Then open <http://localhost:5173> and sign in with the account in `.env` (default
+`admin@admin.com` / `admin`). `python tools/dev.py up --observe` adds Grafana at
+<http://localhost:3000>; `--lan` exposes the store on the booth Wi-Fi (set `LAN_HOST`).
+
+**Hosted on Azure**, for buyers' agents anywhere: `tools/cloud/azure.sh create` then
+`deploy` puts the same stack on one VM behind Caddy with HTTPS; see [docs/CLOUD.md](docs/CLOUD.md).
+
+**The pricing pipeline alone**, with `make`:
 
 ```bash
 make up          # the real system, on an empty database — nothing fake
@@ -83,51 +134,32 @@ something, fix the compose file rather than writing it down.
 
 ```
 contracts/     ★ MQTT payload schemas — changing these needs all four approvals
-infra/           docker-compose, mosquitto config, postgres schema
 services/
   dashboard-api/ ✔ FastAPI · the decision gate · MQTT↔WS         Rodrigo
   dashboard-web/ ✔ React 19 · Vite · TypeScript · the console    Rodrigo
-  pricing-agent/   stub rules → DDPG/DQN + SHAP                  Parth
-  forecaster/      stub → Prophet/LSTM + churn risk              Aruna
-  simulator/       fake store; becomes the gym environment       Parth
+  competitors/     mock competitor stores (MegaMart, QuickShop) for the agent and the market step
+retail/          the pipeline workers: simulator, seasonal forecaster, rule-based pricing, device emulator
+agents/
+  shopper/         Claude shopping agent that buys from the store over the public API (Dockerfile included)
+infra/
+  compose/         docker-compose.yml + software / lan / observability overlays
+  demo/            baseline.json (the catalogue the reset restores) and images/ (a picture per SKU)
+  postgres/        numbered migrations and the seed
+  observability/   Prometheus scrape config and the Grafana dashboard
 edge/
-  msp432/          firmware · 16x2 LCD driver                    Het
-  gateway/         MQTT ↔ serial link (design not settled)       Het
-                   note: the e-ink label is a Heltec Vision Master
-                   E213 on ESP32, a different part and toolchain
-tools/           fake publisher, MQTT tap, validators, smoke test
-notebooks/       EDA, training runs, model comparison
-docs/            workbook, meeting notes, agent prompts
-design_handoff_shelfiq/  ★ the console's visual source of truth
+  eink-e213/       e-ink label firmware (Heltec Vision Master E213, LoRa)
+  lora-gateway/    LoRa gateway firmware (Heltec WiFi LoRa 32, USB to the host)
+  esp32-lcd/       LCD label firmware (ESP32 DevKit, MicroPython, Wi-Fi)
+  common/          radio packet format shared by the label and the gateway
+tools/           dev.py runner, demo reset, fake publisher, validators, smoke and readiness checks, bench
+docs/            RECREATE.md, DEMO.md runbook, software and commerce guides, design spec, meeting notes, evidence
 ```
 
-Layer 5 is built: the review queue, the catalogue, product detail, the activity
-log and the decision gate behind them all. Five screens are stubbed with their
-API half already working — see
-[`services/dashboard-web/README.md`](services/dashboard-web/README.md).
+The console includes review and explanation detail, catalogue, activity, labels and pairing, pricing rules, settings, users, locations, and software status. Approved prices and their durable delivery records commit together. A label becomes confirmed only after a matching render acknowledgement.
 
 ## How we work
 
-**Walking skeleton first.** The 295A attempt built one layer deep and the layers never
-exchanged a message. This time: the thinnest end-to-end path through all five layers, every
-component a deliberate stub, passing in week 1. Then thicken each layer independently behind
-the frozen contract.
-
-Week 1 target — `make smoke` green:
-
-```
-simulator → stub agent ──proposal──▶ dashboard-api ──▶ inside policy? ──yes──┐
-                                           │                                 │
-                                           no → review queue → manager       │
-                                                      └──── approves ────────┤
-                                                                             ▼
-                                                                    retail/price/SKU-001
-                                                                       ├→ WebSocket → browser
-                                                                       └→ gateway → MSP432 → LCD
-```
-
-No RL, no SHAP, no Prophet, no real hardware. Those swap in afterwards, one at a time, without
-touching anyone else's code.
+Use `make integration` to exercise the full software path with isolated infrastructure, and `make smoke` against a running software stack. Keep contract changes under group review before merging.
 
 **Branches and PRs:**
 - Work branches are named `<type>/<initials>/<short-name>`, e.g. `feature/rc/layout-levels`.
@@ -144,21 +176,28 @@ promotions and hotfixes.
 **Meeting notes** go in [`docs/meetings/`](docs/meetings/) — they're workbook material, so don't
 let them lapse.
 
-## Open decisions
+## Known limitations
 
-| Question | Owner | Why it blocks |
-|---|---|---|
-| **Sign off the approval gate** — the agent now proposes rather than prices | all four | Breaking change across `proposal`, `price` and `guardrail`. See [`contracts/README.md`](contracts/README.md#status). Firmware is unaffected. |
-| **Does approval gating weaken the "agentic" claim in Ch.2?** | all four + advisor | It strengthens the XAI contribution and matches the cited 54%→89% acceptance figure, but it is Chapter 2 surgery. Raise it before building. |
-| MSP432P401R or MSP430? "MSP32" is not a TI part number | Het | Determines the LCD node's toolchain |
-| **Two label families now, not one** — 16x2 LCD and a Heltec Vision Master E213 (ESP32) e-ink | Het | Two toolchains and two Wi-Fi stories. The ESP32 has on-die Wi-Fi; neither MSP part does. The console already models both (`shelf_labels.kind`). |
-| **Add `confidence` and `rationale` to `proposal`?** | all four | The console shows both and the contract carries neither, so they are optional extras today and read as "Not reported". Backward-compatible to add. |
-| **Add a `retail/shelf/{label_id}` acknowledgement?** | all four + Het | Without it "confirmed" only means "published and no complaint", and label liveness is inferred from silence. It buys a real third state and a better demo. |
-| How MQTT reaches the board — CC3120, ESP8266 modem, or Pi bridge | Het | Neither MSP part has on-die Wi-Fi; see [`edge/gateway/`](edge/gateway/) |
-| Hardware order placed? | Het | Lead time; simulation only carries so far |
+- Payments, the supplier, the competitor stores and the store observations are simulated. No real store or shopper data was used.
+- The LoRa link has no authentication, and the default MQTT broker is plaintext. A TLS 1.3 setup is in [docs/SOFTWARE.md](docs/SOFTWARE.md).
+- One LoRa gateway on one channel is supported.
+- Battery life of the e-ink label is an estimate. Its sleep current has not been measured.
+
+Each firmware guide lists its own known gaps: [e-ink label](edge/eink-e213/README.md#known-gaps), [LoRa gateway](edge/lora-gateway/README.md#known-gaps), [LCD label](edge/esp32-lcd/README.md#known-gaps).
 
 ## Docs
 
 - [Workbook (295A)](docs/workbook_assignment_1.md) — literature review, architecture, schedule
 - [Meeting notes](docs/meetings/)
 - [Agent prompts](docs/prompts/) — self-contained briefs for building each layer
+
+
+## Local commerce demonstration
+
+The project includes a test storefront, unified approvals, nightly model jobs, orders and negotiation, simulated supplier procurement, inventory and accounting ledgers, and signed order notifications. See [the commerce runbook](docs/COMMERCE.md) for startup, acceptance commands and [HTTPS/UCP deployment setup](docs/DEPLOYMENT.md).
+
+For a free temporary public storefront and a separate signed test-platform receiver, see [PUBLIC_DEMO.md](docs/PUBLIC_DEMO.md). Exact public-network and upstream SDK results, including limitations, are in [EXTERNAL_ACCEPTANCE.md](docs/EXTERNAL_ACCEPTANCE.md).
+
+Visitors can point their own agent (Grok, ChatGPT, Claude) at the store: [CONNECT_YOUR_AGENT.md](docs/CONNECT_YOUR_AGENT.md) has the connector address, the public pages and what the owner sees.
+
+For operating the store agent and the shopper agent on camera, start with the [one-page quick-start](docs/AI_AGENT_QUICKSTART.md), then the [full operator guide](docs/AI_AGENT_VIDEO_GUIDE.md) for setup, hardware and troubleshooting.

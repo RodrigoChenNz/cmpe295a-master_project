@@ -11,8 +11,9 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { api, ApiError } from '../lib/api';
+import { usd } from '../lib/commerce';
 import { NAV_ICON } from '../lib/navIcons';
-import { clock, isManagerRole, plural, relative, ROLE_LABEL } from '../lib/format';
+import { clock, isManagerRole, plural, relative, ROLE_LABEL, setPageTitle } from '../lib/format';
 import { useClock, useDismiss, useStream } from '../lib/useStream';
 import type { Meta, StreamEvent, User } from '../lib/types';
 import { Button, Icon } from './ui';
@@ -90,7 +91,7 @@ interface NavEntry {
   badge?: 'pending';
 }
 
-const NAV_MAIN: NavEntry[] = [{ to: '/', label: 'Dashboard', icon: NAV_ICON.overview }];
+const NAV_MAIN: NavEntry[] = [{ to: '/commerce/overview', label: 'Commerce', icon: NAV_ICON.products },{ to: '/', label: 'Dashboard', icon: NAV_ICON.overview }, { to: '/system', label: 'Software status', icon: NAV_ICON.activity }];
 
 const NAV_RESOURCES: NavEntry[] = [
   { to: '/products', label: 'Products', icon: NAV_ICON.products },
@@ -153,6 +154,13 @@ export function AppShell({
 
   useEffect(reloadMeta, [reloadMeta]);
 
+  // A rename on Settings reloads meta, so the tab follows it without a refresh.
+  const metaLoaded = meta !== null;
+  const storeName = meta?.store?.store_name;
+  useEffect(() => {
+    if (metaLoaded) setPageTitle(storeName);
+  }, [metaLoaded, storeName]);
+
   const streamConnected = useStream(true, (event) => {
     // The broker's state and the nav badge both live in meta, so any event that
     // could change either refreshes it once for the whole shell.
@@ -165,9 +173,20 @@ export function AppShell({
       // The setup banner and the unlinked-products count live in meta too.
       event.type === 'locations' ||
       event.type === 'products' ||
+      event.type === 'order' ||
+      event.type === 'offer' ||
+      event.type === 'decision' ||
+      event.type === 'run' ||
+      event.type === 'purchase_order' ||
       event.type === 'hello'
     ) {
       reloadMeta();
+    }
+    if (event.type === 'order' && typeof event.total_minor === 'number') {
+      toast(`Order placed: ${usd(event.total_minor)}${event.channel === 'ucp' ? ' via an outside agent' : ''}`);
+    }
+    if (event.type === 'offer') {
+      toast('A buyer sent a bulk offer. It is waiting in the decisions inbox.');
     }
     listeners.current.forEach((fn) => fn(event));
   });
@@ -235,10 +254,15 @@ export function AppShell({
                       nothing from the store name is just a stray hairline. */}
                   {chrome.actions && <span className={s.headerDivider} aria-hidden="true" />}
                   <span className={s.store}>
-                    <span className={s.storeName}>{meta?.store?.store_name ?? 'SJSU Market'}</span>
-                    <span className={s.storeSep}>·</span>
+                    {meta?.store?.store_name && (
+                      <>
+                        <span className={s.storeName}>{meta.store.store_name}</span>
+                        <span className={s.storeSep}>·</span>
+                      </>
+                    )}
                     <span className={s.clock}>{clock(now)}</span>
                   </span>
+                  <SalesTicker meta={meta} />
                   <AlertBell meta={meta} />
                 </div>
               </div>
@@ -248,7 +272,6 @@ export function AppShell({
             {meta && !meta.layout.configured && !location.pathname.startsWith('/locations') && (
               <SetupBanner canSetUp={isManagerRole(user.role)} />
             )}
-            {meta?.sample_data && <SampleBanner note={meta.sample_data.note} />}
           </div>
 
           <div className={s.page}>{children}</div>
@@ -466,43 +489,37 @@ function SetupBanner({ canSetUp }: { canSetUp: boolean }) {
   );
 }
 
-/** While the seed is in place, every figure on screen is sample data. Saying so
- *  in the chrome is the difference between a prototype and a misleading one. */
-function SampleBanner({ note }: { note: string }) {
-  const [dismissed, setDismissed] = useState(() => {
-    try {
-      return sessionStorage.getItem('shelfiq.sampleDismissed') === 'true';
-    } catch {
-      return false;
-    }
-  });
-  if (dismissed) return null;
+/* ── Alert bell ───────────────────────────────────────────────────────── */
+
+/** Merchandise sold in the last 24 hours. Pulses when the figure changes, so a
+ *  sale made from a visitor's agent is visible on the owner's screen at once. */
+function SalesTicker({ meta }: { meta: Meta | null }) {
+  const value = meta?.counts.sales_24h ?? 0;
+  const [pulse, setPulse] = useState(false);
+  const last = useRef(value);
+  const navigate = useNavigate();
+  useEffect(() => {
+    if (value === last.current) return;
+    last.current = value;
+    setPulse(true);
+    const t = setTimeout(() => setPulse(false), 1200);
+    return () => clearTimeout(t);
+  }, [value]);
+  if (!meta) return null;
   return (
-    <div className={s.sampleBanner}>
-      <span className={s.sampleTag}>Sample data</span>
-      <span className={s.sampleText}>{note}</span>
-      <button
-        type="button"
-        className={s.sampleClose}
-        onClick={() => {
-          setDismissed(true);
-          try {
-            // Per session, not forever: a new tab says it again, because the
-            // claim stops being true the moment real data arrives.
-            sessionStorage.setItem('shelfiq.sampleDismissed', 'true');
-          } catch {
-            /* ignore */
-          }
-        }}
-        aria-label="Dismiss"
-      >
-        <Icon.cross />
-      </button>
-    </div>
+    <button
+      type="button"
+      className={s.ticker}
+      data-pulse={pulse || undefined}
+      title="Merchandise sold in the last 24 hours"
+      onClick={() => navigate('/commerce/orders')}
+    >
+      <span className={s.tickerSign} aria-hidden="true">$</span>
+      <span className={s.tickerValue}>{usd(Math.round(value * 100)).slice(1)}</span>
+      <span className={s.tickerLabel}>24h sales</span>
+    </button>
   );
 }
-
-/* ── Alert bell ───────────────────────────────────────────────────────── */
 
 function AlertBell({ meta }: { meta: Meta | null }) {
   const [open, setOpen] = useState(false);
@@ -515,9 +532,41 @@ function AlertBell({ meta }: { meta: Meta | null }) {
     counts?.pending
       ? {
           tone: 'wait' as const,
-          title: `${counts.pending} ${plural(counts.pending, 'suggestion')} waiting`,
-          detail: 'The shelf keeps its current price if one lapses undecided.',
-          to: '/suggestions',
+          title: `${counts.pending} price ${plural(counts.pending, 'suggestion')} waiting in the inbox`,
+          detail: 'They wait until you decide; the shelf keeps its current price meanwhile.',
+          to: '/commerce/decisions?kind=price',
+        }
+      : null,
+    counts?.decisions_pending
+      ? {
+          tone: 'wait' as const,
+          title: `${counts.decisions_pending} ${plural(counts.decisions_pending, 'decision')} waiting in the inbox`,
+          detail: 'Reorders, listings and bulk deals the agent wants you to approve, amend or reject.',
+          to: '/commerce/decisions',
+        }
+      : null,
+    counts?.offers_pending
+      ? {
+          tone: 'wait' as const,
+          title: `${counts.offers_pending} bulk ${plural(counts.offers_pending, 'offer')} awaiting your reply`,
+          detail: 'A buyer is holding a cart open until you accept, counter or decline.',
+          to: '/commerce/offers',
+        }
+      : null,
+    counts?.orders_open
+      ? {
+          tone: 'wait' as const,
+          title: `${counts.orders_open} ${plural(counts.orders_open, 'order')} to fulfil`,
+          detail: 'Units a buyer has paid for that are not shipped or canceled yet.',
+          to: '/commerce/orders',
+        }
+      : null,
+    counts?.orders_24h
+      ? {
+          tone: 'ok' as const,
+          title: `${counts.orders_24h} ${plural(counts.orders_24h, 'order')} in the last 24 hours`,
+          detail: `${usd(Math.round((counts.sales_24h ?? 0) * 100))} of merchandise sold, net of refunds.`,
+          to: '/commerce/orders',
         }
       : null,
     counts?.labels_failed
@@ -546,7 +595,16 @@ function AlertBell({ meta }: { meta: Meta | null }) {
       : null,
   ].filter((a): a is NonNullable<typeof a> => a !== null);
 
-  const urgent = (counts?.labels_failed ?? 0) + (counts?.out_of_stock ?? 0);
+  // Everything the owner has to act on: the whole inbox, offers held open by a
+  // buyer, orders waiting to ship, and shelves in trouble. New orders and offers
+  // arrive over the event stream, which reloads meta, so the number moves live.
+  const urgent =
+    (counts?.labels_failed ?? 0) +
+    (counts?.out_of_stock ?? 0) +
+    (counts?.pending ?? 0) +
+    (counts?.decisions_pending ?? 0) +
+    (counts?.offers_pending ?? 0) +
+    (counts?.orders_open ?? 0);
 
   return (
     <span className={s.bellWrap} ref={ref}>

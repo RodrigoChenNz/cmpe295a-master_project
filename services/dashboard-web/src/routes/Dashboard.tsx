@@ -17,7 +17,7 @@ import { useResource } from '../lib/useStream';
 import { usePageChrome, useShell, useStreamEvents } from '../components/AppShell';
 import { levelPath } from '../lib/format';
 import type { Meta } from '../lib/types';
-import { Button, ErrorState, Sparkline, SkeletonRows, StatusTag } from '../components/ui';
+import { Button, ErrorState, ProductThumb, Sparkline, SkeletonRows, StatusTag } from '../components/ui';
 import s from './Dashboard.module.css';
 
 const RANGES = [7, 30, 90] as const;
@@ -223,6 +223,7 @@ export function Dashboard() {
                 key={`${row.product_id}-${row.ts}`}
               >
                 <span className={s.recentTime}>{timeOnly(row.ts)}</span>
+                <ProductThumb url={row.image_url} name={row.product_name} />
                 <span className={s.recentText}>
                   <span className={s.recentName}>{row.product_name}</span>
                   <span className={s.recentPrices}>
@@ -398,22 +399,22 @@ function setupSteps(meta: Meta) {
       title: 'Add your products',
       note: counts.products
         ? `${counts.products} ${plural(counts.products, 'product')} in the catalogue`
-        : 'Enter the catalogue; locations can be linked afterwards.',
+        : 'Enter the catalogue; places and labels come afterwards.',
       done: counts.products > 0,
       to: '/products',
       action: 'Add products',
     },
     {
-      title: 'Link products to locations',
+      title: 'Put products in locations',
       note:
         counts.products === 0
-          ? 'Once products exist, place each one in the layout.'
+          ? 'Once products exist, add each one to its place in the layout.'
           : counts.unassigned_products
-            ? `${counts.unassigned_products} ${plural(counts.unassigned_products, 'product')} not linked yet`
-            : 'Every product has a location',
+            ? `${counts.unassigned_products} ${plural(counts.unassigned_products, 'product')} not in a location yet`
+            : 'Every product is in a location',
       done: counts.products > 0 && counts.unassigned_products === 0,
-      to: '/products?location=unassigned',
-      action: 'Link products',
+      to: '/locations',
+      action: 'Add products',
     },
   ];
 }

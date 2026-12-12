@@ -8,6 +8,10 @@ Run every command from the repo root. The only thing you need installed is Docke
 |---|---|
 | `make up` | Starts the real system: mosquitto, postgres, dashboard-api and dashboard-web. It uses the real database and has no sample or emulated data. |
 | `make demo` | Starts the same system with sample data and the fake publisher standing in for Layers 1–4. It uses its own separate database. `make up DEMO=1` does the same thing. |
+| `make demo LORA=1` | Starts the system and then the LoRa bridge for the e-ink labels, in one command. `LORA=1` works with `up`, `demo`, `fresh` and `fresh-demo`. The bridge runs in the foreground: Ctrl-C stops only the bridge, and `make down` stops the stack. Needs the gateway plugged in by USB and `uv` installed. |
+| `make software LORA=1` | Stops the demo or real stack if it's running, starts the complete software stack (simulator, forecaster, pricing agent, device emulator), then starts the LoRa bridge in the foreground. Ctrl-C stops only the bridge; `make software-down` stops the stack. |
+| `make software-lan LORA=1` | The same as `make software-lan` (the stack reachable from other laptops), then starts the LoRa bridge in the foreground. Ctrl-C stops only the bridge; `make software-down` stops the stack. |
+| `make lora` | Starts only the LoRa bridge, for when the stack is already running. |
 | `make down` | Stops everything and keeps your data. |
 | `make restart` | Runs `down` then `up`. Use `make restart DEMO=1` for the demo. |
 
@@ -47,7 +51,7 @@ Run `make ps`. If `rp-api` shows **Restarting**, run `make logs`. A message sayi
 | `make env` | Creates `.env` from `.env.example` if it doesn't exist. `make up` does this for you. |
 | `make seed` | Regenerates `infra/postgres/03-seed.sql` from `tools/gen_seed.py`. Run `make fresh-demo` afterwards to apply it. |
 | `make validate` | Checks that `contracts/*.schema.json` are well-formed JSON |
-| `make smoke` | End-to-end check. **This does not work yet:** `tools/smoke.py` hasn't been written. |
+| `make smoke` | End-to-end check against the running software stack: publishes a recommendation, approves it and waits for a label to confirm it. It needs the `.venv` from [docs/RECREATE.md](docs/RECREATE.md) and a linked label (set `EMULATE_LABELS=*` in `.env` if you have no hardware). |
 
 ## Ports
 
@@ -67,14 +71,13 @@ Do these in order. The Dashboard shows a **Getting started** checklist until eve
    - **Renaming:** allowed any time.
    - **Adding or removing a level:** only while there are no locations.
    - **Who:** a manager or Super admin.
-3. **Add locations** (Locations). Build the tree from the top level down. Shelf positions, where a label hangs, go on the lowest level.
-4. **Add products** (Products). This isn't possible until step 2 is done. A product's location is optional when you add it.
-5. **Link products to locations.** Any of these works:
-   - Locations → select a spot → **Add products here**.
-   - Products → select several → **Location**.
-   - A product's page → **Location: Link / Change**.
-
-   **Products → Location → Not linked yet** lists the products still waiting.
+3. **Add locations** (Locations). Build the tree from the top level down. Select a location to see what is inside it and the products in it.
+4. **Add products** (Products). This isn't possible until step 2 is done. Adding one asks only for the product's own details.
+5. **Put products in locations.** Locations → select a spot → **Add products here**. A product can be in several places; adding it to one doesn't take it out of another. **Remove** on a row takes it out of that place only. A product placed in an aisle (shown as "Here") gets a **Choose bay** menu: picking a bay moves it there in one step. **Products → Location → Not in a location** lists the products still waiting.
+6. **Link shelf labels.** Open a product and click **Link a label**. A product can have several labels, e-ink or LCD. From that dialog you can:
+   - pick a label that isn't linked yet, or move one from another product;
+   - set up a new e-ink tag;
+   - add a new LCD label (it shows the `LABEL_DISPLAYS` line for `.env`).
 
 ## Users and invites (in the console)
 

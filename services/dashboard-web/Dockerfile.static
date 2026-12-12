@@ -1,0 +1,18 @@
+# The console as a static bundle behind Caddy, for a hosted deployment. Caddy
+# also terminates TLS and routes /api, /ws, /static and the UCP paths to
+# dashboard-api and /competitors to the mock stores (see Caddyfile), so the
+# browser, the API and the session cookie share one origin.
+FROM node:20-alpine AS build
+WORKDIR /srv
+COPY package.json package-lock.json ./
+RUN npm ci
+COPY . .
+# Baked in at build time: 'origin' = call the API on the page's own origin.
+ARG VITE_API_URL=origin
+ARG VITE_WS_URL=auto
+ENV VITE_API_URL=$VITE_API_URL VITE_WS_URL=$VITE_WS_URL
+RUN npm run build
+
+FROM caddy:2-alpine
+COPY --from=build /srv/dist /srv
+COPY Caddyfile /etc/caddy/Caddyfile

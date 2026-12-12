@@ -9,9 +9,11 @@
  *         as a spec Het can check his output against, and it is the reason the
  *         character counter can be trusted.
  *
- *   eink  Heltec Vision Master E213, 250x122 e-ink on an ESP32. A pixel
- *         display, so it is NOT bound by 16 characters — it gets the full
- *         product name, the unit price and the slot code.
+ *   eink  Heltec Vision Master E213, 250x122 black-and-white e-ink on an
+ *         ESP32. Drawn on the panel's own pixel grid with the firmware's
+ *         coordinates (lib/einkLabel.ts): name, price and unit, a sale with
+ *         the regular price struck through, the extras chosen for the label,
+ *         and the barcode.
  *
  * ── The caption is load-bearing ───────────────────────────────────────────
  * It says "as published", never "what the shelf is showing now". The dashboard
@@ -23,7 +25,10 @@
  */
 
 import type { LabelKind } from '../lib/types';
-import { money, relative } from '../lib/format';
+import { relative } from '../lib/format';
+import {
+  EINK, einkContent, einkLayout, gfxInkLeft, gfxWidth, type EinkContent, type EinkFont,
+} from '../lib/einkLabel';
 import s from './ShelfDisplay.module.css';
 
 export type ShelfSize = 'sm' | 'md' | 'lg';
@@ -34,7 +39,10 @@ interface Props {
   line1: string;
   /** LCD line 2 — price and reason, composed by the API's render_lines(). */
   line2: string;
-  /** E-ink fields. Ignored for an LCD, which has no room for any of them. */
+  /** Everything an e-ink label draws (lib/einkLabel.ts einkContent). Without
+   *  it the preview shows the name and price alone. */
+  eink?: EinkContent;
+  /** E-ink fields, used only when `eink` is not given. */
   fullName?: string;
   price?: string | null;
   was?: string | null;
@@ -73,12 +81,9 @@ export function ShelfDisplay({
   kind,
   line1,
   line2,
+  eink,
   fullName,
   price,
-  was,
-  unitPrice,
-  brand,
-  slot,
   size = 'md',
   publishedAt,
   caption,
@@ -95,12 +100,7 @@ export function ShelfDisplay({
         <LcdPreview line1={line1} line2={line2} size={size} />
       ) : (
         <EinkPreview
-          name={fullName ?? line1}
-          price={price}
-          was={was}
-          unitPrice={unitPrice}
-          brand={brand}
-          slot={slot}
+          content={eink ?? einkContent({ name: fullName ?? line1 }, price ?? null)}
           size={size}
         />
       )}
@@ -160,50 +160,103 @@ function LcdPreview({ line1, line2, size }: { line1: string; line2: string; size
 
 /* ── Heltec Vision Master E213 ────────────────────────────────────────── */
 
-function EinkPreview({
-  name,
-  price,
-  was,
-  unitPrice,
-  brand,
-  slot,
-  size,
-}: {
-  name: string;
-  price?: string | null;
-  was?: string | null;
-  unitPrice?: string | null;
-  brand?: string | null;
-  slot?: string | null;
-  size: ShelfSize;
-}) {
-  // The panel is 250x122 physical pixels. Scaling the whole thing by one factor
-  // keeps the proportions honest instead of reflowing a different layout at
-  // each size, which is what the hardware does too.
+const FONT = 'Helvetica, Arial, "Liberation Sans", sans-serif';
+const MONO = '"DejaVu Sans Mono", Menlo, Consolas, monospace';
+const INK = '#141412';
+const PAPER = '#e7e5dc';
+
+function EinkPreview({ content: c, size }: { content: EinkContent; size: ShelfSize }) {
+  // The panel is 250x122 physical pixels. One scale factor for the whole
+  // drawing keeps the layout the firmware's at every size.
   const scale = size === 'sm' ? 0.8 : size === 'lg' ? 1.4 : 1;
   const style = { '--eink-scale': scale } as React.CSSProperties;
+  const { W, MARGIN: M } = EINK;
+  const L = einkLayout(c);
+  const n = c.bars.length;
+  const pricePx = L.priceFont === 'bold24' ? EINK.PRICE_PX : EINK.PRICE_SMALL_PX;
+
+  // Helvetica stands in for FreeSans, but stretched to the width the firmware
+  // measures, so every line ends where it ends on the glass.
+  const gfxText = (text: string, x: number, y: number, font: EinkFont, px: number, weight: number) =>
+    text ? (
+      <text
+        x={x + gfxInkLeft(text, font)}
+        y={y}
+        fontFamily={FONT}
+        fontWeight={weight}
+        fontSize={px}
+        fill={INK}
+        textLength={gfxWidth(text, font)}
+        lengthAdjust="spacingAndGlyphs"
+      >
+        {text}
+      </text>
+    ) : null;
 
   return (
     <div className={s.einkBezel} style={style}>
-      <div className={s.einkPanel}>
-        <div className={s.einkTop}>
-          <span className={s.einkBrand}>{brand || ' '}</span>
-          {was && <span className={s.einkPromo}>Reduced</span>}
-        </div>
-
-        <div className={s.einkName}>{name}</div>
-
-        <div className={s.einkBottom}>
-          <span className={s.einkPriceGroup}>
-            <span className={s.einkPrice}>{money(price)}</span>
-            {was && <span className={s.einkWas}>{money(was)}</span>}
-          </span>
-          <span className={s.einkMeta}>
-            {unitPrice && <span>{unitPrice}</span>}
-            {slot && <span className={s.einkSlot}>{slot}</span>}
-          </span>
-        </div>
-      </div>
+      <svg
+        className={s.einkSvg}
+        viewBox={`0 0 ${W} ${EINK.H}`}
+        width={W * scale}
+        height={EINK.H * scale}
+        role="img"
+        aria-label={`Shelf label shows: ${c.name}, ${L.now || 'no price'}${c.unit ? ` ${c.unit}` : ''}${L.sale ? `, on sale from ${L.was}` : ''}${c.details ? `, ${c.details}` : ''}${c.barcodeText ? `, barcode ${c.barcodeText}` : ''}`}
+      >
+        <rect width={W} height={EINK.H} fill={PAPER} />
+        {L.sale && (
+          <>
+            <rect x={W - M - EINK.SALE_W} y={3} width={EINK.SALE_W} height={EINK.SALE_H} fill={INK} />
+            <text x={W - M - EINK.SALE_W + 3} y={13} fontFamily={MONO} fontSize={EINK.MONO_PX} fill={PAPER}>
+              SALE
+            </text>
+          </>
+        )}
+        {gfxText(L.name[0], M, EINK.NAME_BASE, 'bold9', EINK.NAME_PX, 700)}
+        {gfxText(L.name[1], M, EINK.NAME_BASE + EINK.NAME_PITCH, 'bold9', EINK.NAME_PX, 700)}
+        {L.now && (
+          <>
+            {gfxText(L.now, M, EINK.PRICE_BASE, L.priceFont, pricePx, 700)}
+            {gfxText(c.unit, L.sideX, EINK.PRICE_BASE, 'sans9', EINK.SMALL_PX, 400)}
+          </>
+        )}
+        {L.sale && (
+          <>
+            {gfxText(L.was, L.sideX, EINK.WAS_BASE, 'sans9', EINK.SMALL_PX, 400)}
+            <rect x={L.sideX - 1} y={EINK.WAS_BASE - 5} width={gfxWidth(L.was, 'sans9') + 2} height={2} fill={INK} />
+          </>
+        )}
+        {L.extras.map((line, i) => (
+          <text
+            key={i}
+            x={M}
+            y={EINK.EXTRAS_TOP + i * EINK.EXTRAS_PITCH + 7}
+            fontFamily={MONO}
+            fontSize={EINK.MONO_PX}
+            fill={INK}
+            xmlSpace="preserve"
+          >
+            {line}
+          </text>
+        ))}
+        {n > 0 && (
+          <>
+            {c.bars.split('').map((bit, i) =>
+              bit === '1' ? (
+                <rect key={i} x={L.barsX + i} y={EINK.BARS_TOP} width={1} height={EINK.BARS_HEIGHT} fill={INK} />
+              ) : null,
+            )}
+            <text x={L.barsTextX} y={EINK.BARS_TEXT_TOP + 7} fontFamily={MONO} fontSize={EINK.MONO_PX} fill={INK}>
+              {c.barcodeText}
+            </text>
+          </>
+        )}
+        {!L.now && (
+          <text x={M} y={EINK.PRICE_BASE} fontFamily={FONT} fontSize={EINK.SMALL_PX} fill={INK}>
+            Waiting for its price
+          </text>
+        )}
+      </svg>
     </div>
   );
 }

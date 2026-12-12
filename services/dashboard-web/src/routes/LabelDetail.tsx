@@ -1,16 +1,4 @@
-/* 08 Label detail — one device, and what the console actually knows about it.
- *
- * The honest-wording problems on this screen are the whole job:
- *
- * - The preview is captioned "read back from" the label, but nothing is read
- *   back. It is the last thing *published*, rendered by the same function the
- *   publisher uses.
- * - "Settled at", not "Confirmed at". `label_pushes.result = 'confirmed'` is
- *   written by a 45-second timeout in `ingest.settle_label_pushes`, not by an
- *   acknowledgement — there is no topic on which a label agrees it redrew.
- * - Blink reports that the message was sent or queued. Never that the label is
- *   blinking, because nothing tells us whether it is.
- */
+/* Device detail: previews use reported renders when available; identify commands have no ACK. */
 
 import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
@@ -19,6 +7,7 @@ import { dateTime, labelDisplayName, money, relative, isManagerRole } from '../l
 import { useResource } from '../lib/useStream';
 import { usePageChrome, useShell, useStreamEvents } from '../components/AppShell';
 import { ShelfDisplay } from '../components/ShelfDisplay';
+import { EXTRAS, EXTRA_WORDS, einkContent } from '../lib/einkLabel';
 import {
   Battery, Button, ConfirmModal, ErrorState, SignalBars, SkeletonRows, StatusTag,
 } from '../components/ui';
@@ -33,6 +22,8 @@ const EVENT_WORDS: Record<string, string> = {
   battery_low: 'Battery low',
   blink_requested: 'Identify requested',
   slot_cleared: 'Position removed',
+  device_added: 'Tag set up',
+  device_removed: 'Tag removed',
 };
 
 export function LabelDetail() {
@@ -44,8 +35,8 @@ export function LabelDetail() {
 
   const [busy, setBusy] = useState<string | null>(null);
   const [confirmUnpair, setConfirmUnpair] = useState(false);
+  const [confirmRemoveTag, setConfirmRemoveTag] = useState(false);
   const [reassignTo, setReassignTo] = useState('');
-  const [slotDraft, setSlotDraft] = useState<string | null>(null);
 
   const res = useResource(() => api.labelDetail(labelId), [labelId]);
   const unpaired = useResource(
@@ -77,7 +68,21 @@ export function LabelDetail() {
 
   const { pushes, events, shelf_render, as_published_at } = res.data;
   const lastPush = pushes[0] ?? null;
-  const slot = slotDraft ?? label.slot_code ?? '';
+  const extras = label.show_extras ?? [];
+  const eink = einkContent(
+    { ...label, name: label.product_name },
+    lastPush?.price ?? label.current_price ?? null,
+    extras,
+  );
+
+  // Ticking one on adds it at the end: the line shows them in the order chosen.
+  const toggleExtra = (key: string) =>
+    act(`extra-${key}`, async () => {
+      const next = extras.includes(key) ? extras.filter((k) => k !== key) : [...extras, key];
+      await api.setLabelExtras(label.label_id, next);
+      toast(`${label.label_id} updated. The label redraws at its next check-in.`);
+      res.reload();
+    });
 
   const act = async (what: string, fn: () => Promise<void>) => {
     setBusy(what);
@@ -96,7 +101,7 @@ export function LabelDetail() {
       if (result.count === 0) {
         toast(result.skipped[0]?.reason ?? 'Nothing to resend.', 'bad');
       } else {
-        toast(`Re-published the current price to ${label.label_id}.`);
+        toast(`Queued the current price for ${label.label_id}.`);
       }
       res.reload();
     });
@@ -116,25 +121,25 @@ export function LabelDetail() {
 
   const unpair = () =>
     act('unpair', async () => {
-      // Omitting slot_code deliberately: the label is still hanging where it
-      // hangs, whatever it is now showing.
       await api.pairLabel(label.label_id, { product_id: null });
-      toast(`${label.label_id} unpaired. It keeps position ${label.slot_code ?? '—'}.`);
+      toast(`${label.label_id} unpaired.`);
       setConfirmUnpair(false);
+      res.reload();
+    });
+
+  const removeTag = () =>
+    act('remove-tag', async () => {
+      await api.removeDevice(label.label_id);
+      toast(`The tag is no longer ${label.label_id}. It shows \u201cNot set up\u201d at its next check-in.`);
+      setConfirmRemoveTag(false);
       res.reload();
     });
 
   const reassign = () =>
     act('reassign', async () => {
-      const result = await api.pairLabel(label.label_id, {
-        product_id: reassignTo || label.product_id || null,
-        slot_code: slot || null,
-      });
+      await api.pairLabel(label.label_id, { product_id: reassignTo || label.product_id || null });
       toast(`${label.label_id} updated and the current price re-published.`);
-      // Not an error — the pairing went through — but almost always a slip.
-      if (result.warning) toast(result.warning, 'bad');
       setReassignTo('');
-      setSlotDraft(null);
       res.reload();
     });
 
@@ -145,7 +150,7 @@ export function LabelDetail() {
         <section className={`card ${s.live}`}>
           <div className={s.liveHead}>
             <h2 className={s.cardTitle}>
-              {label.slot_code ? `Currently on shelf ${label.slot_code}` : 'Not on a shelf position'}
+              {label.product_name ? `Showing ${label.product_name}` : 'Not linked to a product'}
             </h2>
             <StatusTag
               status={label.status}
@@ -157,15 +162,12 @@ export function LabelDetail() {
             {shelf_render ? (
               <ShelfDisplay
                 kind={label.kind}
-                line1={shelf_render.line1}
-                line2={shelf_render.line2}
-                fullName={label.product_name ?? label.label_id}
-                price={lastPush?.price ?? null}
-                brand={label.brand ?? null}
-                slot={label.slot_code}
+                line1={label.rendered_line1 ?? shelf_render.line1}
+                line2={label.rendered_line2 ?? shelf_render.line2}
+                eink={eink}
                 size={label.kind === 'eink' ? 'md' : 'lg'}
                 publishedAt={as_published_at}
-                caption="Shelf render — as published"
+                caption={label.rendered_at ? `${label.emulated ? 'Emulator' : 'Device'} reported render ${relative(label.rendered_at)}` : 'Shelf render — awaiting acknowledgement'}
               />
             ) : (
               <p className={s.noRender}>
@@ -177,7 +179,7 @@ export function LabelDetail() {
             <dl className={s.meta}>
               <MetaRow label="Pushed at">{dateTime(lastPush?.published_at)}</MetaRow>
               {/* Not "Confirmed at" — see the module docstring. */}
-              <MetaRow label="Settled at" hint="No label acknowledges a price; this is when the push stopped being in flight.">
+              <MetaRow label="Delivery settled" hint="A confirmed result requires a matching device render acknowledgement.">
                 {lastPush?.settled_at ? dateTime(lastPush.settled_at) : '—'}
               </MetaRow>
               <MetaRow label="Last result">
@@ -222,6 +224,41 @@ export function LabelDetail() {
             </Button>
           </div>
         </section>
+
+        {/* ── What the e-ink label shows ─────────────────────────────── */}
+        {label.kind === 'eink' && label.product_id && (
+          <section className="card">
+            <div className={s.cardHead}>
+              <h2 className={s.cardTitle}>On the label</h2>
+              <span className={s.cardMeta}>Name, price, unit and barcode are always shown</span>
+            </div>
+            <fieldset className={s.extras} disabled={!canEdit || busy !== null}>
+              <legend className={s.extrasLegend}>
+                Extra details, under the price, in the order you tick them
+              </legend>
+              {EXTRAS.map((key) => (
+                <label key={key} className={s.extra}>
+                  <input
+                    type="checkbox"
+                    checked={extras.includes(key)}
+                    onChange={() => toggleExtra(key)}
+                  />
+                  {EXTRA_WORDS[key]}
+                </label>
+              ))}
+            </fieldset>
+            <p className={s.extrasNote}>
+              {!eink.bars
+                ? 'No barcode: give the product an 8, 12 or 13-digit UPC/EAN on its page.'
+                : !eink.barcodeValid
+                  ? `The barcode is drawn, but ${eink.barcodeText} has the wrong last (check) digit, so a scanner won't read it.`
+                  : `Barcode ${eink.barcodeText}.`}{' '}
+              {eink.regular
+                ? 'On sale: the approved price is below the regular price.'
+                : 'Set a regular price on the product page to show a sale.'}
+            </p>
+          </section>
+        )}
 
         {/* ── Connection history ─────────────────────────────────────── */}
         <section className={`card ${s.history}`}>
@@ -272,14 +309,16 @@ export function LabelDetail() {
               <span className={s.mono}>{label.firmware ?? '—'}</span>
             </Cell>
             <Cell label="Paired since">{label.paired_at ? relative(label.paired_at) : '—'}</Cell>
-            <Cell label="Position">
-              <span className={s.mono}>{label.slot_code ?? '—'}</span>
-              {label.location_path && (
-                <span className={s.cellSub}>{label.location_path}</span>
-              )}
-            </Cell>
             <Cell label="Writes today">{res.data.writes_today ?? 0}</Cell>
+            <Cell label="Tag">
+              <span className={s.mono}>{label.device_id ?? 'None'}</span>
+            </Cell>
           </div>
+          {canEdit && label.device_id && (
+            <Button size="toolbar" variant="ghost" onClick={() => setConfirmRemoveTag(true)}>
+              Remove tag
+            </Button>
+          )}
         </section>
 
         {canEdit && (
@@ -287,7 +326,8 @@ export function LabelDetail() {
             <h2 className={s.cardTitle}>Reassign this label</h2>
             <p className={s.reassignNote}>
               The label is redrawn with the new product&rsquo;s display name and
-              its current price, and that price is published again.
+              its current price, and that price is published again. A product
+              can have several labels, so its other labels are not touched.
             </p>
 
             <label className={s.fieldLabel} htmlFor="reassign-product">
@@ -308,31 +348,16 @@ export function LabelDetail() {
                 .map((p) => (
                   <option key={p.product_id} value={p.product_id}>
                     {p.name}
-                    {p.label_id ? ` (on ${p.label_id})` : ''}
+                    {p.label_count > 0 ? ` (${p.label_count} ${p.label_count === 1 ? 'label' : 'labels'})` : ''}
                   </option>
                 ))}
             </select>
-
-            <label className={s.fieldLabel} htmlFor="reassign-slot">
-              Shelf position
-            </label>
-            <input
-              id="reassign-slot"
-              className={`field ${s.monoInput}`}
-              value={slot}
-              placeholder="A3-04"
-              onChange={(e) => setSlotDraft(e.target.value.toUpperCase())}
-            />
-            <span className={s.fieldHint}>
-              Must already exist under Locations. Leave it as it is to move only
-              the product.
-            </span>
 
             <Button
               variant="secondary"
               className={s.reassignBtn}
               busy={busy === 'reassign'}
-              disabled={!reassignTo && slot === (label.slot_code ?? '')}
+              disabled={!reassignTo}
               onClick={reassign}
             >
               Reassign and push
@@ -340,6 +365,28 @@ export function LabelDetail() {
           </section>
         )}
       </aside>
+
+      {confirmRemoveTag && (
+        <ConfirmModal
+          title={`Remove the tag from ${label.label_id}?`}
+          confirmLabel="Remove tag"
+          busy={busy === 'remove-tag'}
+          onConfirm={removeTag}
+          onClose={() => setConfirmRemoveTag(false)}
+          body={
+            <>
+              <p>
+                Tag <strong>{label.device_id}</strong> goes back to &ldquo;Not set up&rdquo; and
+                can be added again from Add labels.
+              </p>
+              <p>
+                {label.label_id} stays, with its product and history, ready for
+                another tag.
+              </p>
+            </>
+          }
+        />
+      )}
 
       {confirmUnpair && (
         <ConfirmModal
@@ -351,13 +398,10 @@ export function LabelDetail() {
           body={
             <>
               <p>
-                {label.product_name} stops being tied to this label. Nothing is
-                sent to the device, so it keeps showing whatever it last
-                received until something else is published to it.
-              </p>
-              <p>
-                It stays at position <strong>{label.slot_code ?? '—'}</strong> —
-                a label coming off a product is still hanging on the same shelf.
+                {label.product_name} stops being tied to this label, and the
+                label shows that it is not linked to a product
+                {label.kind === 'lcd' ? ' (“Not linked”)' : ' (“Ready, not assigned”)'}.
+                The product&rsquo;s other labels are not touched.
               </p>
             </>
           }

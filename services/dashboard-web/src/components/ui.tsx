@@ -14,7 +14,53 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { categoryToken, confidenceToken, marginToken, pctWhole, rssiBars, stockBar } from '../lib/format';
 import type { DonutSegment } from '../lib/format';
 import { useDismiss } from '../lib/useStream';
+import { mediaUrl } from '../lib/api';
 import s from './ui.module.css';
+
+/* ── Product picture ──────────────────────────────────────────────────────
+ * The same small tile wherever a product is listed, so a manager recognises
+ * the milk before reading the word. A product without a picture (or one that
+ * fails to load) shows its initial in the same frame, never a broken image. */
+export function ProductThumb({
+  url,
+  name,
+  size = 'sm',
+}: {
+  url?: string | null;
+  name: string;
+  size?: 'sm' | 'lg';
+}) {
+  const [failed, setFailed] = useState(false);
+  const cls = `${s.pthumb} ${size === 'lg' ? s.pthumbLg : ''}`;
+  if (!url || failed) {
+    return (
+      <span className={cls} aria-hidden="true">
+        {name.trim().charAt(0).toUpperCase()}
+      </span>
+    );
+  }
+  return (
+    <img className={cls} src={mediaUrl(url)} alt="" loading="lazy" onError={() => setFailed(true)} />
+  );
+}
+
+/** Picture beside whatever names the product: a name, a link, a name and SKU. */
+export function ProductCell({
+  url,
+  name,
+  children,
+}: {
+  url?: string | null;
+  name: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <span className={s.pcell}>
+      <ProductThumb url={url} name={name} />
+      <span className={s.pcellBody}>{children}</span>
+    </span>
+  );
+}
 
 /* ── Buttons ──────────────────────────────────────────────────────────── */
 
@@ -38,6 +84,7 @@ export function Button({
   return (
     <button
       type="button"
+      data-ui="button"
       className={[s.btn, s[variant], s[size], className].filter(Boolean).join(' ')}
       // Busy implies disabled: a second click on a button that is mid-request
       // is the ordinary way to approve a price twice.

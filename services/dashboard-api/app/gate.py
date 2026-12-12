@@ -23,7 +23,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any
 
-from . import bus, db
+from . import bus, db, label_content
 from .db import money_num
 
 log = logging.getLogger("shelfiq.gate")
@@ -102,130 +102,68 @@ async def evaluate_proposal(decision_id: str) -> GateVerdict:
 
 
 async def publish_price(
-    *,
-    product_id: str,
-    price: Decimal,
-    reason_tag: str,
-    approval: str,
-    approved_by: str,
-    decision_id: str | None,
-    agent_version: str | None,
+    *, product_id: str, price: Decimal, reason_tag: str, approval: str,
+    approved_by: str, decision_id: str | None, agent_version: str | None,
+    connection=None,
 ) -> dict[str, Any]:
-    """Record an approved price and push it to the shelf.
+    """Record authorization and a durable outbound job in the SAME transaction.
 
-    Order matters and is not an accident: the row is written first, then the
-    message is published. A crash between the two leaves a price in the audit
-    log that never reached a shelf, which the label-push row will show as
-    unsettled. The opposite order would put a price on a shelf with no record
-    of who approved it, and that is the one failure this project cannot have.
+    A caller deciding a proposal supplies its connection, so a crash cannot
+    commit a decision without its price history and delivery job.
     """
+    from . import outbox
+    from retail.contracts import validate
     if approval not in ("auto", "manager", "override"):
-        raise ValueError(f"approval must be auto|manager|override, got {approval!r}")
-    if len(reason_tag) > 16:
-        # The 16-character cap is LCD hardware, enforced at the publisher so it
-        # is never patched in firmware. Truncating silently would ship a
-        # misleading explanation to the shelf edge, so this raises instead.
-        raise ValueError(
-            f"reason_tag {reason_tag!r} is {len(reason_tag)} characters; "
-            "LCD line 2 holds 16"
-        )
+        raise ValueError("Invalid approval category")
+    if not price.is_finite() or price <= 0 or price != price.quantize(Decimal(".01")):
+        raise ValueError("Price must be positive and have at most two decimal places")
+    # Empty is allowed: a manager-set price with no reason shows the price alone.
+    if not isinstance(reason_tag, str) or len(reason_tag) > 16:
+        raise ValueError("Reason tag must have at most 16 characters")
+    async def record(conn):
+        now = datetime.now(timezone.utc)
+        product = await conn.fetchrow("SELECT * FROM products WHERE product_id=$1 FOR UPDATE", product_id)
+        if product is None:
+            raise ValueError("Unknown product")
+        if (product['min_price'] is not None and price < product['min_price']) or (product['max_price'] is not None and price > product['max_price']):
+            raise ValueError("Price is outside the configured product bounds")
+        history_id = await conn.fetchval(
+            """INSERT INTO price_history(product_id,price,currency,decision_id,reason_tag,
+                   approval,approved_by,agent_version,ts)
+               VALUES($1,$2,'USD',$3,$4,$5,$6,$7,$8) RETURNING id""",
+            product_id,price,decision_id,reason_tag,approval,approved_by,agent_version,now)
+        await conn.execute(
+            """INSERT INTO agent_audit_log(event_type,product_id,decision_id,actor,detail,ts)
+               VALUES('price_published',$1,$2,$3,$4,$5)""",
+            product_id,decision_id,approved_by,{'price':money_num(price),'approval':approval,'publication_id':history_id,'delivery':'queued'},now)
+        # A product may hang on several labels: one push each, so each label
+        # confirms (or fails) on its own and none can vouch for another.
+        labels = await conn.fetch(
+            "SELECT label_id FROM shelf_labels WHERE product_id=$1 ORDER BY label_id", product_id)
+        push_ids = []
+        display_name = (product['display_name'] or product['name'])[:16]
+        if labels:
+            line1,line2=render_lines(display_name,price,reason_tag)
+            for label in labels:
+                push_ids.append(await conn.fetchval(
+                    """INSERT INTO label_pushes(label_id,product_id,decision_id,price,line1,line2,result,published_at,publication_id)
+                       VALUES($1,$2,$3,$4,$5,$6,'pending',$7,$8) RETURNING id""",
+                    label['label_id'],product_id,decision_id,price,line1,line2,now,history_id))
+            await conn.execute("UPDATE shelf_labels SET status='syncing' WHERE product_id=$1",product_id)
+        payload=dict(product_id=product_id,price=money_num(price),currency='USD',decision_id=str(decision_id) if decision_id else None,
+                     reason_tag=reason_tag,approval=approval,approved_by=approved_by,agent_version=agent_version,
+                     ts=now.isoformat().replace('+00:00','Z'),publication_id=history_id,display_name=display_name)
+        validate('price',payload)
+        await outbox.enqueue(conn,f'retail/price/{product_id}',payload,retained=True)
+        return dict(history_id=history_id,published=False,queued=1,label_push_ids=push_ids)
 
-    now = datetime.now(timezone.utc)
-
+    if connection is not None:
+        return await record(connection)
     async with db.pool().acquire() as conn:
         async with conn.transaction():
-            history_id = await conn.fetchval(
-                """INSERT INTO price_history
-                       (product_id, price, currency, decision_id, reason_tag,
-                        approval, approved_by, agent_version, ts)
-                   VALUES ($1, $2, 'USD', $3, $4, $5, $6, $7, $8)
-                   RETURNING id""",
-                product_id,
-                price,
-                decision_id,
-                reason_tag,
-                approval,
-                approved_by,
-                agent_version,
-                now,
-            )
-            await conn.execute(
-                """INSERT INTO agent_audit_log
-                       (event_type, product_id, decision_id, actor, detail, ts)
-                   VALUES ('price_published', $1, $2, $3, $4, $5)""",
-                product_id,
-                decision_id,
-                approved_by,
-                {"price": money_num(price), "approval": approval},
-                now,
-            )
-            label = await conn.fetchrow(
-                """SELECT l.label_id, l.kind, p.display_name, p.name
-                     FROM shelf_labels l
-                     JOIN products p ON p.product_id = l.product_id
-                    WHERE l.product_id = $1""",
-                product_id,
-            )
-            push_id = None
-            if label is not None:
-                line1, line2 = render_lines(
-                    label["display_name"] or label["name"], price, reason_tag
-                )
-                push_id = await conn.fetchval(
-                    """INSERT INTO label_pushes
-                           (label_id, product_id, decision_id, price, line1, line2,
-                            result, published_at)
-                       VALUES ($1, $2, $3, $4, $5, $6, 'pending', $7)
-                       RETURNING id""",
-                    label["label_id"],
-                    product_id,
-                    decision_id,
-                    price,
-                    line1,
-                    line2,
-                    now,
-                )
-                await conn.execute(
-                    """UPDATE shelf_labels SET status = 'syncing' WHERE label_id = $1""",
-                    label["label_id"],
-                )
-
-    payload = {
-        "product_id": product_id,
-        "price": money_num(price),
-        "currency": "USD",
-        "decision_id": decision_id,
-        "reason_tag": reason_tag,
-        "approval": approval,
-        "approved_by": approved_by,
-        "agent_version": agent_version,
-        "ts": now.isoformat().replace("+00:00", "Z"),
-    }
-    delivered = await bus.publish(
-        f"retail/price/{product_id}", payload, qos=1, retain=True
-    )
-
-    if not delivered and push_id is not None:
-        # Be honest in the UI: the price is approved and recorded, but it has
-        # not left the building.
-        log.info("price for %s is queued, not published", product_id)
-
-    bus.emit(
-        "price",
-        product_id=product_id,
-        price=str(price),
-        approval=approval,
-        approved_by=approved_by,
-        decision_id=decision_id,
-        delivered=delivered,
-    )
-
-    return {
-        "history_id": history_id,
-        "published": delivered,
-        "queued": bus.queued_count(),
-        "label_push_id": push_id,
-    }
+            result=await record(conn)
+    bus.emit('price',product_id=product_id,price=str(price),delivered=False)
+    return result
 
 
 async def publish_guardrail(
@@ -308,6 +246,128 @@ async def publish_label_command(
     if not delivered:
         log.info("label command %s for %s is queued, not published", command, label_id)
     return delivered
+
+
+async def publish_label_config(label_id: str) -> bool:
+    """Tell the edge which device this label is, and its product.
+
+    `retail/label/{label_id}/config`, retained, so a gateway that reboots
+    relearns every assignment from its bridge. **Not a contract topic**: like
+    blink, only the console and the edge read it. Does nothing for a label
+    with no device; `clear_label_config` is the way to take one away.
+    """
+    payload = await label_config(label_id)
+    if payload is None:
+        return False
+    now = datetime.now(timezone.utc)
+    return await bus.publish(
+        f"retail/label/{label_id}/config",
+        {**payload, "ts": now.isoformat().replace("+00:00", "Z")},
+        qos=1,
+        retain=True,
+    )
+
+
+async def label_config(label_id: str) -> dict[str, Any] | None:
+    """The retained config for a label with a device, without its timestamp:
+    which device it is, its product, and what the glass shows besides the
+    price (app/label_content.py). None for a label with no device."""
+    row = await db.fetchrow(
+        """SELECT l.device_id, l.product_id, l.show_extras, p.name, p.unit,
+                  p.regular_price, p.upc, p.brand, p.origin, p.stock_on_hand,
+                  p.sku, p.category
+             FROM shelf_labels l
+             LEFT JOIN products p ON p.product_id = l.product_id
+            WHERE l.label_id = $1""",
+        label_id,
+    )
+    if row is None or row["device_id"] is None:
+        return None
+    content = label_content.label_content(dict(row), row["show_extras"]) if row["product_id"] else {}
+    return {
+        "label_id": label_id,
+        "device_id": row["device_id"],
+        "product_id": row["product_id"],
+        "display_name": row["name"],
+        **content,
+    }
+
+
+async def republish_product_labels(product_id: str) -> None:
+    """A product's name, unit, regular price or barcode changed: its label's
+    config carries them, so it goes out again."""
+    for label_id in await db.fetch(
+        "SELECT label_id FROM shelf_labels WHERE product_id = $1 AND device_id IS NOT NULL",
+        product_id,
+    ):
+        await publish_label_config(label_id["label_id"])
+    # An LCD's line 1 is the product's name, so a rename goes out in the map too.
+    if await db.fetchval(
+        "SELECT 1 FROM shelf_labels WHERE product_id = $1 AND kind = 'lcd'", product_id
+    ):
+        await publish_display_map()
+
+
+DISPLAY_MAP_TOPIC = "retail/config/display_map"
+
+
+async def publish_display_map() -> bool:
+    """Which product each Wi-Fi LCD shows (edge/esp32-lcd, DYNAMIC_MAP = True).
+
+    An LCD has no device id for a per-label config: one board drives several
+    LCDs and subscribes to every price, then shows the products this map gives
+    its labels. Retained, so a board that reconnects relearns its products, and
+    the whole map at once, so it never depends on which update it missed.
+    `sku: null` is an LCD label linked to nothing; the board shows "Not linked".
+    **Not a contract topic**: like the label configs, only the console and the
+    edge read it, and infra/mosquitto/acl.shelf already lets labels read it.
+    """
+    rows = await db.fetch(
+        """SELECT l.label_id, l.product_id, p.display_name, p.name
+             FROM shelf_labels l
+             LEFT JOIN products p ON p.product_id = l.product_id
+            WHERE l.kind = 'lcd'
+            ORDER BY l.label_id"""
+    )
+    displays = [
+        {
+            "label": r["label_id"],
+            "sku": r["product_id"],
+            # Line 1 exactly as render_lines draws it, so the map's layout and a
+            # price's layout agree while the board waits for the next price.
+            "name": (r["display_name"] or r["name"]).upper()[:16] if r["product_id"] else None,
+        }
+        for r in rows
+    ]
+    now = datetime.now(timezone.utc)
+    return await bus.publish(
+        DISPLAY_MAP_TOPIC,
+        {"displays": displays, "ts": now.isoformat().replace("+00:00", "Z")},
+        qos=1,
+        retain=True,
+    )
+
+
+async def clear_label_config(label_id: str) -> bool:
+    """Delete the retained config: the device goes back to "Not set up"."""
+    return await bus.publish(f"retail/label/{label_id}/config", None, qos=1, retain=True)
+
+
+async def publish_label_pairing(open_until: datetime | None, requested_by: str) -> bool:
+    """Open or close "Add labels". Retained, so a gateway that reboots inside
+    the window still knows; the bridge rings only for a window in the future."""
+    now = datetime.now(timezone.utc)
+    until = open_until or now
+    return await bus.publish(
+        "retail/label/pairing",
+        {
+            "open_until": until.isoformat().replace("+00:00", "Z"),
+            "requested_by": requested_by,
+            "ts": now.isoformat().replace("+00:00", "Z"),
+        },
+        qos=1,
+        retain=True,
+    )
 
 
 # ─── shelf rendering ────────────────────────────────────────────────────────

@@ -231,18 +231,8 @@
 
 .select,
 .monoInput {
-  height: 38px;
-  font-size: var(--fs-card);
-}
-.monoInput {
   font-family: var(--font-mono);
   letter-spacing: 0.04em;
-}
-
-.fieldHint {
-  font-size: 11.5px;
-  line-height: 1.4;
-  color: var(--ink-muted);
 }
 
 .reassignBtn {
@@ -265,9 +255,34 @@
 }
 
 /* The location path under a position code. */
-.cellSub {
-  display: block;
-  margin-top: 2px;
+
+/* ── On the label: the extras checkboxes ── */
+.extras {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  margin: 12px 0 0;
+  padding: 0;
+  border: 0;
+}
+
+.extrasLegend {
+  width: 100%;
+  margin-bottom: 4px;
+  padding: 0;
+  font-size: var(--fs-xs);
+  color: var(--ink-muted);
+}
+
+.extra {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.extrasNote {
+  margin: 12px 0 0;
   font-size: var(--fs-xs);
   color: var(--ink-muted);
 }

@@ -86,8 +86,10 @@ async def list_activity(
     page_no = min(page, pages)
 
     rows = await db.fetch(
-        f"""SELECT * FROM shelfiq_activity WHERE {where}
-             ORDER BY ts DESC, id DESC
+        f"""SELECT a.*, p.image_url
+              FROM (SELECT * FROM shelfiq_activity WHERE {where}) a
+              JOIN products p ON p.product_id = a.product_id
+             ORDER BY a.ts DESC, a.id DESC
              LIMIT {page_size} OFFSET {(page_no - 1) * page_size}""",
         *params,
     )

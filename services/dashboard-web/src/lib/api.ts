@@ -7,13 +7,30 @@
 
 import type {
   ActivityRow, ApproveResult, InviteInfo, InviteIssued, LocationLevel, BlinkResult, CategoryRule, DashboardData, Facets,
-  Label, LabelDetail, LocationImpact, LocationTree, Meta, MqttTestResult,
+  Label, LabelDetail, LocationImpact, LocationTree, Meta, MqttTestResult, PairingState,
   NewProductBody, Page, Product, ProductDetail, StockHealth, PriceReview,
-  RulesPreview, RulesResponse, SavedView, SettingsResponse, Store, Suggestion,
+  RulesPreview, RulesResponse, SavedView, SettingsResponse, Store, StoreBrand, StoreCategory, Suggestion,
   SuggestionDetail, User, UserRow,
 } from './types';
 
-const BASE = (import.meta.env.VITE_API_URL ?? 'http://localhost:8000').replace(/\/$/, '');
+/** Where dashboard-api lives. 'auto' (booth mode) means the host the browser
+ *  used for the console, on VITE_API_PORT (8000): then localhost on the booth
+ *  laptop and the Wi-Fi address on a visitor's device both work, and the
+ *  session cookie stays same-site, which its SameSite=Lax attribute requires. */
+function resolveBase(): string {
+  const configured = import.meta.env.VITE_API_URL ?? 'http://localhost:8000';
+  // 'origin': the API is served on the console's own origin behind a reverse
+  // proxy (the cloud deployment: Caddy routes /api, /ws and /static to it).
+  if (configured === 'origin') return window.location.origin;
+  if (configured !== 'auto') return configured.replace(/\/$/, '');
+  const port = import.meta.env.VITE_API_PORT ?? '8000';
+  return `${window.location.protocol}//${window.location.hostname}:${port}`;
+}
+const BASE = resolveBase();
+
+/** Product pictures are stored as the path the API serves them at
+ *  (/static/products/SKU-001.svg); an <img> in the console needs the API's origin. */
+export const mediaUrl = (url: string) => (url.startsWith('/') ? BASE + url : url);
 
 /** Thrown for any non-2xx. Carries the status so callers can tell "someone
  *  else already decided this" (409) from "you are not signed in" (401) from
@@ -27,7 +44,7 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let res: Response;
   try {
     res = await fetch(`${BASE}${path}`, {
@@ -99,10 +116,19 @@ export const api = {
   base: BASE,
 
   /* ── Session ───────────────────────────────────────────────────────── */
-  signIn: (email: string, password: string) =>
-    post<{ user: User; expires_at: string }>('/api/auth/signin', { email, password }),
+  /** `login` is an email or a username; the service tells them apart.
+   *  `remember` keeps the session across browser restarts (30 days). */
+  signIn: (login: string, password: string, remember = false) =>
+    post<{ user: User; expires_at: string }>('/api/auth/signin', { login, password, remember }),
   signOut: () => post<{ signed_out: boolean }>('/api/auth/signout'),
-  me: () => request<{ user: User | null; setup_required: boolean }>('/api/auth/me'),
+  me: () =>
+    request<{
+      user: User | null;
+      setup_required: boolean;
+      /** Signed in, but the store setup wizard has not been finished. */
+      onboarding_required: boolean;
+      store: StoreBrand | null;
+    }>('/api/auth/me'),
   /** First-run only: creates the store's first account, as super admin. */
   setup: (body: { username: string; email: string; full_name: string; password: string }) =>
     post<{ user: User; expires_at: string }>('/api/auth/setup', body),
@@ -177,12 +203,6 @@ export const api = {
       product_ids: ids,
       category,
     }),
-  /** Link products to a location, or pass null to unlink them. */
-  setProductsLocation: (ids: string[], location_id: string | null) =>
-    post<{ updated: string[]; count: number }>('/api/products/bulk/location', {
-      product_ids: ids,
-      location_id,
-    }),
 
   /* ── Labels ────────────────────────────────────────────────────────── */
   labels: (p: {
@@ -200,14 +220,42 @@ export const api = {
       `/api/labels${qs(p)}`,
     ),
 
+  /** Without `label_id` the label takes the next free id. */
+  registerLabel: (body: { label_id?: string; kind: 'lcd' | 'eink' }) => post<{label_id: string}>('/api/labels', body),
+  systemStatus: () => request<{
+    counts: {queued: number; delivered: number; observations: number; confirmed_labels: number; emulated_labels: number; last_observation: string | null};
+    broker: {connected: boolean};
+    checked_at: string;
+    pipeline: {stage: string; last_seen: string | null; age_seconds: number | null; recent: boolean}[];
+    latest_pricing_model: string | null;
+    stale_after_seconds: number;
+    pricing_models: {agent_version: string; proposals: number}[];
+    forecast_models: {model_version: string; observations: number}[];
+  }>('/api/system'),
+
   labelDetail: (id: string) => request<LabelDetail>(`/api/labels/${id}`),
 
   /** Omit `slot_code` to leave the position alone; send null to clear it. */
   pairLabel: (id: string, body: { product_id?: string | null; slot_code?: string | null }) =>
-    post<LabelDetail & { warning?: string }>(`/api/labels/${id}/pair`, body),
+    post<LabelDetail>(`/api/labels/${id}/pair`, body),
+
+  /** Which optional extras the e-ink label shows, in order. */
+  setLabelExtras: (id: string, show: string[]) =>
+    put<LabelDetail>(`/api/labels/${id}/extras`, { show }),
 
   blinkLabel: (id: string, seconds = 3) =>
     post<BlinkResult>(`/api/labels/${id}/blink`, { seconds }),
+  pairing: () => request<PairingState>('/api/labels/pairing'),
+  openPairing: (minutes = 10) => post<PairingState>('/api/labels/pairing', { minutes }),
+  closePairing: () => del<PairingState>('/api/labels/pairing'),
+  /** `label_id` takes over that (tagless) label; omit it for a new one. */
+  adoptTag: (body: {
+    device_id: string;
+    label_id?: string;
+    product_id?: string;
+    slot_code?: string | null;
+  }) => post<LabelDetail>('/api/labels/adopt', body),
+  removeDevice: (id: string) => post<LabelDetail>(`/api/labels/${id}/remove-device`),
   resendLabels: (ids: string[]) =>
     post<{ sent: string[]; skipped: { label_id: string; reason: string }[]; count: number }>(
       '/api/labels/resend',
@@ -246,6 +294,21 @@ export const api = {
     put<{ location_id: string; name: string }>(`/api/locations/${id}`, { name }),
   moveLocation: (id: string, parent_id: string | null) =>
     put<{ location_id: string }>(`/api/locations/${id}/move`, { parent_id }),
+  /** Put products in a location. Adds a place: a product may be in several. */
+  placeProducts: (location_id: string, product_ids: string[]) =>
+    post<{ added: string[]; count: number }>(`/api/locations/${location_id}/products`, {
+      product_ids,
+    }),
+  /** Move a product from one location to another in one step (an aisle to
+   *  one of its bays); its other places stay. */
+  moveProduct: (from_location_id: string, product_id: string, to_location_id: string) =>
+    post<{ moved: string; to: string }>(
+      `/api/locations/${from_location_id}/products/${product_id}/move`,
+      { to_location_id },
+    ),
+  /** Take a product out of one location; its other places stay. */
+  removeProductFromLocation: (location_id: string, product_id: string) =>
+    del<{ removed: string }>(`/api/locations/${location_id}/products/${product_id}`),
   /** The counts are echoed back from `locationImpact` and rechecked server-side,
    *  so a stale confirmation is refused rather than acted on. */
   deleteLocation: (id: string, expect: { slots: number; labels: number; products: number }) =>
@@ -301,9 +364,20 @@ export const api = {
     `/api/rules/categories/${encodeURIComponent(category)}`, body,
   ),
 
+  /* ── Categories ────────────────────────────────────────────────────── */
+  categories: () => request<{ categories: StoreCategory[] }>('/api/categories'),
+  /** Replaces the whole list, in this order. Products keep their category. */
+  saveCategories: (names: string[]) =>
+    put<{ categories: StoreCategory[] }>('/api/categories', { names }),
+
   /* ── Settings ──────────────────────────────────────────────────────── */
   settings: () => request<SettingsResponse>('/api/settings/store'),
   saveSettings: (body: Partial<Store>) => put<{ store: Store }>('/api/settings/store', body),
+  /** Super admin only: where the MQTT broker is. */
+  saveNetwork: (body: { mqtt_host: string; mqtt_port: number; mqtt_tls: boolean }) =>
+    put<{ store: Store }>('/api/settings/network', body),
   testMqtt: (body: { host?: string; port?: number; tls?: boolean }) =>
     post<MqttTestResult>('/api/settings/mqtt/test', body),
+  /** Super admin only. Refused until the store is named and its levels exist. */
+  completeOnboarding: () => post<{ store: Store }>('/api/onboarding/complete'),
 };

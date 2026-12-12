@@ -121,8 +121,8 @@
 .tdCheck,
 .tdActions {
   border-bottom: 1px solid var(--divider);
-  padding: 13px 12px;
-  vertical-align: top;
+  padding: 10px 12px;
+  vertical-align: middle;
 }
 .table tbody tr:last-child .td,
 .table tbody tr:last-child .tdCheck,
@@ -187,8 +187,8 @@
 /* Green for a markdown, per the handoff. Not "good" vs "bad" — a cut is simply
  * the direction the agent proposes most often, and the colour distinguishes it
  * at a glance in a column of signed numbers. */
-.pct[data-dir='down'] { color: var(--green); }
-.pct[data-dir='up']   { color: var(--ink-body); }
+.pct[data-dir='up']   { color: var(--green-text); }
+.pct[data-dir='down'] { color: var(--red-deep); }
 
 .outOfBand {
   display: inline-block;
@@ -203,7 +203,7 @@
 }
 
 .why {
-  max-width: 320px;
+  max-width: 260px;
 }
 .whyText {
   display: block;
@@ -308,4 +308,58 @@
 .marginBad {
   font-weight: 600;
   color: var(--red);
+}
+
+/* Picture beside the product name. */
+.productRow {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+
+/* "Your price": a counter typed on the row. Empty means the agent's number. */
+.counterCell {
+  cursor: default;
+  white-space: nowrap;
+}
+.counterField {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  border: 1px solid var(--border-input);
+  border-radius: var(--r);
+  padding: 0 8px;
+  background: var(--surface);
+}
+.counterField[data-set] {
+  border-color: var(--green);
+  box-shadow: 0 0 0 2px var(--green-tint);
+}
+.currency {
+  color: var(--ink-muted);
+  font-size: var(--fs-small);
+}
+.counter {
+  width: 72px;
+  border: 0;
+  outline: 0;
+  padding: 7px 0;
+  background: transparent;
+  text-align: right;
+  font-family: var(--font-mono);
+  font-size: var(--fs-body);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-strong);
+}
+.counter::placeholder {
+  color: var(--disabled);
+}
+.legendUp {
+  color: var(--green-text);
+  font-weight: 600;
+}
+.legendDown {
+  color: var(--red-deep);
+  font-weight: 600;
 }

@@ -210,3 +210,12 @@
   font-weight: 600;
   letter-spacing: 0.06em;
 }
+
+/* The e-ink preview proper: an SVG on the panel's own 250x122 pixel grid,
+ * drawn with the firmware's coordinates (lib/einkLabel.ts). Crisp edges,
+ * because the glass has no anti-aliasing to soften a bar or a stroke. */
+.einkSvg {
+  display: block;
+  border-radius: 2px;
+  shape-rendering: crispEdges;
+}

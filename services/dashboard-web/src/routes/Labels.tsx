@@ -1,15 +1,4 @@
-/* 07 Shelf labels — the shelf network, as the console believes it to be.
- *
- * Everything here is belief, not observation. The dashboard and the edge nodes
- * are independent MQTT subscribers and the contract carries no acknowledgement,
- * so "online" means "we heard from it inside the stale window" and nothing
- * stronger. The screen is worded accordingly.
- *
- * The donut is a filter, not a chart: clicking a legend row narrows the table
- * to that status and dims the other arcs. Its counts respond to the search and
- * the location, but **not** to the status facet they themselves drive — a count
- * that changes when you click the row beside it is unreadable.
- */
+/* Label health, registration, pairing and correlated delivery status. */
 
 import { useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -19,9 +8,11 @@ import {
 } from '../lib/format';
 import { useDebounced, useResource } from '../lib/useStream';
 import { usePageChrome, useShell, useStreamEvents } from '../components/AppShell';
+import { AddLabelsModal } from '../components/AddLabelsModal';
 import {
   Battery, Button, Donut, EmptyState, ErrorState, Pagination, SearchInput,
-  SkeletonRows, StatusTag,
+  SkeletonRows, StatusTag, Modal,
+  ProductCell,
 } from '../components/ui';
 import type { LocationNode } from '../lib/types';
 import s from './Labels.module.css';
@@ -41,6 +32,11 @@ export function Labels() {
   const navigate = useNavigate();
   const { user, toast } = useShell();
   const canResend = isManagerRole(user.role);
+  const [registerOpen, setRegisterOpen] = useState(false);
+  const [labelId, setLabelId] = useState('');
+  const [labelKind, setLabelKind] = useState<'lcd' | 'eink'>('lcd');
+  const [registerError, setRegisterError] = useState('');
+  const [registerBusy, setRegisterBusy] = useState(false);
   const [params] = useSearchParams();
 
   const [q, setQ] = useState('');
@@ -53,6 +49,7 @@ export function Labels() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
   const [resending, setResending] = useState(false);
+  const [adding, setAdding] = useState(false);
 
   const query = useDebounced(q);
 
@@ -73,7 +70,7 @@ export function Labels() {
 
   useStreamEvents(['labels', 'price', 'broker', 'locations'], res.reload);
 
-  usePageChrome({ title: 'Shelf labels' }, []);
+  usePageChrome({ title: 'Shelf labels', actions: user.role !== 'viewer' ? <Button onClick={() => setRegisterOpen(true)}>Register label</Button> : undefined }, [user.role]);
 
   const rows = res.data?.rows ?? [];
   const counts = res.data?.by_status ?? {};
@@ -124,7 +121,7 @@ export function Labels() {
       const result = await api.resendLabels(ids);
       toast(
         result.skipped.length === 0
-          ? `Re-published the current price to ${result.count} ${plural(result.count, 'label')}.`
+          ? `Queued the current price for ${result.count} ${plural(result.count, 'label')}.`
           : `${result.count} sent, ${result.skipped.length} skipped: ${result.skipped[0]?.reason ?? ''}`,
         result.skipped.length === 0 ? 'ok' : 'bad',
       );
@@ -148,6 +145,20 @@ export function Labels() {
 
   return (
     <>
+      {registerOpen && <Modal title="Register shelf label" onClose={() => setRegisterOpen(false)}>
+        <form style={{display: 'grid', gap: 16}} onSubmit={async e => {
+          e.preventDefault(); setRegisterBusy(true); setRegisterError('');
+          try { const result = await api.registerLabel({label_id: labelId, kind: labelKind}); setRegisterOpen(false); navigate(`/labels/${result.label_id}`); }
+          catch (error) { setRegisterError(error instanceof Error ? error.message : 'Registration failed'); }
+          finally { setRegisterBusy(false); }
+        }}>
+          <label>Label identifier<input data-autofocus required pattern="SHLF-[0-9]{3,}" placeholder="SHLF-001" value={labelId} onChange={e => setLabelId(e.target.value)} /></label>
+          <label>Display type<select value={labelKind} onChange={e => setLabelKind(e.target.value as 'lcd' | 'eink')}><option value="lcd">LCD</option><option value="eink">E ink</option></select></label>
+          <p>After registering, pair this label with a product. A device or emulator must report before it appears online.</p>
+          {registerError && <p role="alert">{registerError}</p>}
+          <Button type="submit" busy={registerBusy}>Register label</Button>
+        </form>
+      </Modal>}
       <div className={s.topRow}>
         {/* ── Operational health ─────────────────────────────────────── */}
         <section className={`card ${s.health}`}>
@@ -216,14 +227,20 @@ export function Labels() {
           </div>
 
           <dl className={s.networkRows}>
-            <Row label="Broker">
-              {/* What the running bridge is using, not what Settings stores —
-                  they differ until the service restarts. */}
-              <span className={s.mono}>
-                {network?.host ?? '—'}:{network?.port ?? '—'}
-              </span>
-            </Row>
-            <Row label="Protocol">{network?.tls ? 'MQTT over TLS' : 'MQTT, no TLS'}</Row>
+            {/* The broker's address is the super admin's; the API leaves it
+                out for everyone else. */}
+            {user.role === 'superadmin' && (
+              <>
+                <Row label="Broker">
+                  {/* What the running bridge is using, not what Settings stores —
+                      they differ until the service restarts. */}
+                  <span className={s.mono}>
+                    {network?.host ?? '—'}:{network?.port ?? '—'}
+                  </span>
+                </Row>
+                <Row label="Protocol">{network?.tls ? 'MQTT over TLS' : 'MQTT, no TLS'}</Row>
+              </>
+            )}
             <Row label="Last message">
               {network?.last_message_at ? relative(network.last_message_at) : 'Nothing yet'}
             </Row>
@@ -236,11 +253,13 @@ export function Labels() {
             </p>
           )}
 
-          <div className={s.networkFoot}>
-            <Button size="toolbar" variant="ghost" onClick={() => navigate('/settings')}>
-              Broker settings
-            </Button>
-          </div>
+          {user.role === 'superadmin' && (
+            <div className={s.networkFoot}>
+              <Button size="toolbar" variant="ghost" onClick={() => navigate('/settings')}>
+                Broker settings
+              </Button>
+            </div>
+          )}
         </section>
       </div>
 
@@ -253,7 +272,7 @@ export function Labels() {
             setPage(1);
           }}
           width="220px"
-          placeholder="Label, product or position"
+          placeholder="Label or product"
           aria-label="Search labels"
         />
 
@@ -281,6 +300,9 @@ export function Labels() {
         </span>
 
         <span className={s.toolbarRight}>
+          <Button size="toolbar" onClick={() => setAdding(true)}>
+            Add labels
+          </Button>
           <Button
             size="toolbar"
             variant="secondary"
@@ -303,7 +325,7 @@ export function Labels() {
           body={
             statusFilter || query || location
               ? 'Clear the filters to see the whole network.'
-              : 'Labels appear here once the edge gateway reports them.'
+              : 'Set up your first tags with Add labels.'
           }
           actions={
             statusFilter || query || location ? (
@@ -318,7 +340,9 @@ export function Labels() {
               >
                 Clear filters
               </Button>
-            ) : undefined
+            ) : (
+              <Button onClick={() => setAdding(true)}>Add labels</Button>
+            )
           }
         />
       ) : (
@@ -329,7 +353,6 @@ export function Labels() {
                 <tr>
                   <Th label="Label ID" col="label_id" sort={sort} dir={dir} onSort={sortBy} first />
                   <Th label="Assigned product" col="product" sort={sort} dir={dir} onSort={sortBy} />
-                  <Th label="Shelf" col="slot" sort={sort} dir={dir} onSort={sortBy} />
                   <Th label="Last seen" col="last_seen" sort={sort} dir={dir} onSort={sortBy} />
                   <Th label="Signal" col="rssi" sort={sort} dir={dir} onSort={sortBy} />
                   <Th label="Battery" col="battery" sort={sort} dir={dir} onSort={sortBy} right />
@@ -360,12 +383,12 @@ export function Labels() {
                         </span>
                       </td>
                       <td className={s.td}>
-                        {row.product_name ?? <span className={s.none}>Not paired</span>}
-                      </td>
-                      <td className={s.td} title={row.location_path ?? undefined}>
-                        <span className={s.mono}>{row.slot_code ?? '—'}</span>
-                        {row.location_path && (
-                          <span className={s.none}> · {row.location_path}</span>
+                        {row.product_name ? (
+                          <ProductCell url={row.image_url} name={row.product_name}>
+                            <span>{row.product_name}</span>
+                          </ProductCell>
+                        ) : (
+                          <span className={s.none}>Not paired</span>
                         )}
                       </td>
                       <td className={s.td}>{relative(row.last_seen_at)}</td>
@@ -413,11 +436,23 @@ export function Labels() {
       )}
 
       <p className={s.foot}>
-        A label&rsquo;s status is what this console last heard, not what the glass
-        is showing. No label acknowledges a price, so &ldquo;online&rdquo; means it
-        reported in recently — a device can be online and still displaying a
-        stale price from flash.
+        A label&rsquo;s status is what this console last heard from it. The Wi-Fi
+        LCD labels confirm each price the moment they draw it and send a heartbeat
+        every minute; three missed beats and the label is offline. E-ink tags report
+        what their glass shows at every check-in. &ldquo;Online&rdquo; means the
+        display showed the current price and &ldquo;awaiting sync&rdquo; means it
+        hasn&rsquo;t yet. Only displays that exist are listed here; nothing is
+        emulated unless the stack is configured to.
       </p>
+
+      {adding && (
+        <AddLabelsModal
+          onClose={() => {
+            setAdding(false);
+            res.reload();
+          }}
+        />
+      )}
     </>
   );
 }

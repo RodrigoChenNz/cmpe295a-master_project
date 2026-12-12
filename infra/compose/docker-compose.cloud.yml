@@ -1,0 +1,105 @@
+# Hosted deployment: the same stack as `docker-compose.software.yml`, with the
+# console built as a static bundle and served by Caddy on ports 80/443 under
+# one hostname (SITE_HOST), which also fronts the API and the mock competitors.
+# Everything else keeps its loopback-only binding, so from the internet the VM
+# exposes exactly 22, 80 and 443.
+#
+#   docker compose --env-file .env -f infra/compose/docker-compose.yml \
+#     -f infra/compose/docker-compose.software.yml \
+#     -f infra/compose/docker-compose.cloud.yml up -d --build
+#
+# .env on the host needs SITE_HOST (the DNS name that points at this machine),
+# SESSION_COOKIE_SECURE=true and real secrets; tools/cloud/azure.sh writes it.
+# Every container's stdout is kept by Docker as json-file logs; without a cap they
+# grow forever. 20 MB x 5 files per service is weeks of traffic for this demo.
+x-logging: &logging
+  driver: json-file
+  options: {max-size: "20m", max-file: "5"}
+
+services:
+  edge:
+    logging: *logging
+    build:
+      context: ../../services/dashboard-web
+      dockerfile: Dockerfile.static
+      args:
+        VITE_API_URL: origin
+        VITE_WS_URL: auto
+    container_name: rp-edge
+    environment:
+      SITE_HOST: ${SITE_HOST:?Set SITE_HOST in .env to the public DNS name of this machine}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      dashboard-api: {condition: service_healthy}
+      competitors: {condition: service_healthy}
+    restart: unless-stopped
+  mosquitto:
+    logging: *logging
+    # Shelf labels on the internet (edge/esp32-lcd) connect to the VM's port 1883.
+    # That is the broker's second listener: login "shelf" + read-only ACL. The
+    # services keep the anonymous listener, which stays inside the Docker network.
+    ports: !override
+      - "1883:1884"
+    volumes:
+      - ../mosquitto/mosquitto.cloud.conf:/mosquitto/config/mosquitto.conf:ro
+      - ../mosquitto/acl.shelf:/mosquitto/config/acl.shelf:ro
+    environment:
+      MQTT_SHELF_PASSWORD: ${MQTT_SHELF_PASSWORD:?set MQTT_SHELF_PASSWORD in .env (azure.sh deploy generates it)}
+    command:
+      - sh
+      - -c
+      - >-
+        mosquitto_passwd -c -b /mosquitto/data/passwd shelf "$$MQTT_SHELF_PASSWORD"
+        && cp /mosquitto/config/acl.shelf /mosquitto/data/acl
+        && chown mosquitto:mosquitto /mosquitto/data/passwd /mosquitto/data/acl
+        && chmod 0700 /mosquitto/data/passwd /mosquitto/data/acl
+        && exec mosquitto -c /mosquitto/config/mosquitto.conf
+
+  dashboard-web:
+    # The hot-reloading dev server stays out of the hosted stack; `edge` serves
+    # the built console instead.
+    profiles: ["dev"]
+  dashboard-api:
+    logging: *logging
+    # Behind Caddy the API sees plain HTTP; trusting the proxy's X-Forwarded-*
+    # headers makes request.base_url https://SITE_HOST, so the storefront's
+    # product and media URLs come out as https links.
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", "*"]
+    environment:
+      CORS_ORIGINS: https://${SITE_HOST}
+      SESSION_COOKIE_SECURE: "true"
+      UCP_BASE_URL: https://${SITE_HOST}
+  competitors:
+    logging: *logging
+    environment:
+      COMPETITORS_PUBLIC_URL: https://${SITE_HOST}/competitors
+  postgres:
+    logging: *logging
+  redis:
+    logging: *logging
+  simulator:
+    logging: *logging
+  forecaster:
+    logging: *logging
+  pricing-agent:
+    logging: *logging
+  device-emulator:
+    logging: *logging
+  # Observability (docker-compose.observability.yml is part of the hosted stack).
+  # Prometheus stays on the VM's loopback; Grafana is served by Caddy at /grafana
+  # behind its own login (admin / GRAFANA_PASSWORD in ~/shelfiq/.env).
+  prometheus:
+    logging: *logging
+  grafana:
+    logging: *logging
+    environment:
+      GF_SERVER_ROOT_URL: https://${SITE_HOST}/grafana/
+      GF_SERVER_SERVE_FROM_SUB_PATH: "true"
+volumes:
+  caddy-data:
+  caddy-config:

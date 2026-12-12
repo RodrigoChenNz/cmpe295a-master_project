@@ -2,8 +2,10 @@
 
 Two directions, deliberately separate:
 
-  inbound   retail/proposal/+, retail/explain/+, retail/inventory/+
+  inbound   retail/proposal/+, retail/explain/+, retail/inventory/+, retail/state/+
             persisted, then offered to the decision gate
+            retail/shelf/+, retail/label/discovered, retail/label/+/config
+            what each label shows and its health; tags not yet set up
 
   outbound  retail/price/+, retail/guardrail/+
             published by this service and by nothing else in the system
@@ -24,6 +26,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from .config import settings
+from .pool import KeyedPool
 
 log = logging.getLogger("shelfiq.bus")
 
@@ -55,6 +58,17 @@ def _mark_traffic() -> None:
     _broker_state["last_message_at"] = datetime.now(timezone.utc).isoformat()
 
 
+# Inbound MQTT goes through a keyed worker pool (see pool.py). Created here so
+# metrics can read its depth; started by run() once there is an event loop.
+async def _ingest(topic: str, raw: bytes):
+    from . import ingest  # lazy, as in run(): keeps the module importable without a broker
+
+    return await ingest.handle(topic, raw)
+
+
+ingest_pool = KeyedPool(_ingest, workers=settings.ingest_workers)
+
+
 def broker_state() -> dict[str, Any]:
     return dict(_broker_state)
 
@@ -81,6 +95,10 @@ def emit(event_type: str, **payload: Any) -> None:
         "ts": datetime.now(timezone.utc).isoformat(),
         **payload,
     }
+    if event_type in ("products", "price", "inventory", "settings", "categories"):
+        from . import cache
+
+        cache.invalidate("storefront:")
     for q in list(_subscribers):
         try:
             q.put_nowait(event)
@@ -102,15 +120,32 @@ _publish_backlog: list[tuple[str, bytes, int, bool]] = []
 _BACKLOG_MAX = 500
 
 
-async def publish(topic: str, payload: dict, *, qos: int = 1, retain: bool = False) -> bool:
+async def send_now(topic: str, payload: dict, *, qos=1, retain=False) -> bool:
+    """Attempt publication without a volatile fallback; durable worker owns retry."""
+    from retail.contracts import dumps
+    if _client is None:
+        return False
+    try:
+        await _client.publish(topic,dumps(payload).encode(),qos=qos,retain=retain)
+        _mark_traffic()
+        return True
+    except Exception:
+        log.exception('Broker publication failed')
+        return False
+
+
+async def publish(topic: str, payload: dict | None, *, qos: int = 1, retain: bool = False) -> bool:
     """Publish to MQTT. Returns True if it left the process.
+
+    `payload=None` with `retain=True` publishes an empty message, which is how
+    MQTT deletes a retained one.
 
     On failure the message is queued and replayed on reconnect, and the caller
     is told it did not go out so the UI can say "queued, not on the shelf yet"
     instead of claiming success. The database write has already happened by this
     point and is what makes the replay safe.
     """
-    body = json.dumps(payload, separators=(",", ":")).encode()
+    body = b"" if payload is None else json.dumps(payload, separators=(",", ":")).encode()
     if _client is None:
         _enqueue(topic, body, qos, retain)
         return False
@@ -159,7 +194,19 @@ async def _drain_backlog() -> None:
 async def run(stop: asyncio.Event) -> None:
     """Hold an MQTT connection open, reconnecting with backoff, until `stop`.
 
-    Importing aiomqtt lazily keeps the service importable (and testable, and
+    The ingest pool lives exactly as long as this call: started on this event
+    loop, stopped on the way out, so a later run (the next test, say) never
+    inherits workers from a loop that has since closed.
+    """
+    ingest_pool.start()
+    try:
+        await _run(stop)
+    finally:
+        await ingest_pool.stop()
+
+
+async def _run(stop: asyncio.Event) -> None:
+    """Importing aiomqtt lazily keeps the service importable (and testable, and
     runnable against Postgres alone) on a machine with no broker library.
     """
     global _client
@@ -176,7 +223,8 @@ async def run(stop: asyncio.Event) -> None:
         _broker_state.update(connected=False, enabled=False, error="aiomqtt not installed")
         return
 
-    from . import ingest
+    from . import db
+    from retail.mqtt import options
 
     backoff = 1.0
     while not stop.is_set():
@@ -184,12 +232,13 @@ async def run(stop: asyncio.Event) -> None:
             # TLS is wired rather than merely stored: a Settings switch that
             # edits a column the bridge ignores would claim an encrypted link
             # this service does not open.
-            tls_params = aiomqtt.TLSParameters() if settings.mqtt_tls else None
             async with aiomqtt.Client(
                 hostname=settings.mqtt_host,
                 port=settings.mqtt_port,
                 identifier=settings.mqtt_client_id,
-                tls_params=tls_params,
+                **options(tls=settings.mqtt_tls,cafile=settings.mqtt_ca_file or None,
+                    certfile=settings.mqtt_cert_file or None,keyfile=settings.mqtt_key_file or None,
+                    username=settings.mqtt_username or None,password=settings.mqtt_password or None),
             ) as client:
                 _client = client
                 backoff = 1.0
@@ -202,14 +251,30 @@ async def run(stop: asyncio.Event) -> None:
                 log.info("MQTT connected to %s:%s", settings.mqtt_host, settings.mqtt_port)
 
                 await _drain_backlog()
-                for topic in ("retail/proposal/+", "retail/explain/+", "retail/inventory/+"):
+                for topic in ("retail/proposal/+", "retail/explain/+", "retail/inventory/+",
+                              "retail/state/+", "retail/shelf/+", "retail/label/discovered",
+                              # Our own retained configs, read back so ones that
+                              # disagree with the database can be put right.
+                              "retail/label/+/config"):
                     await client.subscribe(topic, qos=1)
 
+                # Retained policy snapshots also reach agents after broker restarts.
+                for product in await db.fetch("SELECT product_id,min_price,max_price,auto_approve_pct,policy_set_by FROM products WHERE min_price IS NOT NULL AND max_price IS NOT NULL"):
+                    await send_now(f"retail/guardrail/{product['product_id']}", dict(
+                        product_id=product['product_id'], min_price=float(product['min_price']), max_price=float(product['max_price']),
+                        auto_approve_pct=float(product['auto_approve_pct']) if product['auto_approve_pct'] is not None else None,
+                        set_by=product['policy_set_by'] or 'system',ts=datetime.now(timezone.utc).isoformat()),retain=True)
+                # The Wi-Fi LCDs follow the retained display map: after a broker
+                # restart or a reseed it has to say what the database says.
+                from . import gate  # gate imports this module
+                await gate.publish_display_map()
                 async for message in client.messages:
                     if stop.is_set():
                         break
                     _mark_traffic()
-                    await ingest.handle(str(message.topic), message.payload)
+                    # Keyed by product: one product's messages stay in order,
+                    # different products are handled in parallel.
+                    await ingest_pool.submit(str(message.topic), message.payload)
 
         except asyncio.CancelledError:
             raise

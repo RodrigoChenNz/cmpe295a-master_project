@@ -88,6 +88,9 @@
   border-radius: var(--r);
   background: var(--page);
   flex: none;
+  /* Where the setup wizard's closing wipe lands (BrandWipe into="logo").
+   * No effect outside a view transition. */
+  view-transition-name: brand-mark;
 }
 .brandText {
   font-size: 15px;
@@ -261,6 +264,8 @@
   width: 30px;
   height: 30px;
   flex: none;
+  /* Where sign-in's wipe lands (BrandWipe into="account"). */
+  view-transition-name: account-mark;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -548,50 +553,6 @@
   white-space: nowrap;
 }
 
-.sampleBanner {
-  background: var(--amber-tint);
-  border-bottom: 1px solid #e6d7b0;
-  padding: 9px 24px;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-.sampleTag {
-  flex: none;
-  font-family: var(--font-mono);
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: var(--amber-text);
-  border: 1px solid #ddc893;
-  border-radius: var(--r);
-  padding: 2px 7px;
-}
-.sampleText {
-  flex: 1;
-  font-size: var(--fs-small);
-  line-height: 1.45;
-  color: var(--amber-text);
-  min-width: 0;
-}
-.sampleClose {
-  flex: none;
-  width: 24px;
-  height: 24px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: transparent;
-  border: none;
-  border-radius: var(--r);
-  color: var(--amber-text);
-  cursor: pointer;
-}
-.sampleClose:hover {
-  background: #ecd9ab;
-}
-
 /* ── Bell ─────────────────────────────────────────────────────────────── */
 
 .bellWrap {
@@ -796,8 +757,7 @@
   .page {
     padding: 16px 16px 48px;
   }
-  .brokerBanner,
-  .sampleBanner {
+  .brokerBanner {
     padding: 10px 16px;
   }
 }
@@ -831,4 +791,43 @@
   line-height: 1.45;
   color: var(--ink-strong);
   min-width: 0;
+}
+
+/* ── Sales ticker ─────────────────────────────────────────────────────── */
+
+.ticker {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 34px;
+  box-sizing: border-box;
+  padding: 0 10px;
+  line-height: 1;
+  border: 1px solid var(--border-card);
+  border-radius: var(--r);
+  background: var(--surface);
+  color: var(--ink);
+  cursor: pointer;
+  font: inherit;
+  transition: background 0.3s, border-color 0.3s;
+}
+.ticker:hover {
+  background: var(--hover);
+}
+.ticker[data-pulse] {
+  background: var(--green-tint);
+  border-color: var(--green);
+}
+.tickerSign {
+  color: var(--green);
+  font-weight: 700;
+}
+.tickerValue {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.tickerLabel {
+  font-size: 11px;
+  line-height: 1;
+  color: var(--ink-muted, #666);
 }

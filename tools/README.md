@@ -1,3 +1,7 @@
+## Complete software tools
+
+`make software` runs the integrated workers. `make integration` runs isolated PostgreSQL/MQTT tests. `make smoke` signs in using the private `.env` account, publishes a correlated recommendation and explanation, approves it, and waits for its exact emulator render. `make validate` validates all schemas and examples. See [software guide](../docs/SOFTWARE.md) for prerequisites and TLS setup.
+
 # tools
 
 Developer scripts. Nothing here ships, and no service imports from here.
@@ -36,7 +40,7 @@ make fresh-demo  # wipe the demo database only → re-applies the seed
 nothing publishes proposals on it, so the console stays empty. That is
 expected.
 
-**`make demo`** (or `make up DEMO=1`) layers `infra/docker-compose.demo.yml` on
+**`make demo`** (or `make up DEMO=1`) layers `infra/compose/docker-compose.demo.yml` on
 top: Postgres applies `03-seed.sql` to a separate `postgres-demo-data` volume,
 and `fake_publisher.py` runs as the `fake-publisher` container. Switching modes
 needs no `make nuke`, because the two databases never share a volume.
@@ -150,17 +154,3 @@ header. The seed only runs on an empty volume, so:
 make seed       # regenerate the SQL
 make fresh-demo # apply it
 ```
-
----
-
-## Not written yet
-
-`make smoke` points at `tools/smoke.py`, which **does not exist** — the target
-fails. The week-1 walking-skeleton check described in the root README still
-needs writing: publish a proposal, assert it reaches the gate, approve it, assert
-the price lands in `price_history` and on `retail/price/`.
-
-Everything it needs is in place (`fake_publisher.py` shows how to publish, and
-the API's behaviour is verifiable over REST), so it is a short script rather than
-a project. Worth doing before the next integration meeting, since "if it's red,
-that's the agenda" only works if there is something to run.

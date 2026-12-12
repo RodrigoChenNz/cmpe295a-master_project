@@ -1112,3 +1112,39 @@
   line-height: 1.5;
   color: var(--red-deep);
 }
+
+/* ── Product picture ─────────────────────────────────────────────────── */
+.pthumb {
+  width: 96px;
+  height: 72px;
+  flex: none;
+  border-radius: 10px;
+  border: 1px solid var(--border-card);
+  background: var(--subtle);
+  object-fit: cover;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--ink-muted);
+  vertical-align: middle;
+}
+.pthumbLg {
+  width: 128px;
+  height: 96px;
+  border-radius: 12px;
+  font-size: 30px;
+}
+.pcell {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+.pcellBody {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}

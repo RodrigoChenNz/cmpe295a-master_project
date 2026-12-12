@@ -1,0 +1,37 @@
+# Booth mode: expose the console, the API and the mock competitors on the
+# laptop's Wi-Fi address so visitors' laptops can reach the store. Set LAN_HOST
+# in .env to this machine's address on the booth network (ipconfig / ifconfig),
+# then add this file last:
+#   docker compose --env-file .env -f infra/compose/docker-compose.yml \
+#     -f infra/compose/docker-compose.software.yml \
+#     -f infra/compose/docker-compose.lan.yml up -d
+# The console follows the browser's host (VITE_API_URL=auto), so it works on
+# http://localhost:5173 at the booth and on http://${LAN_HOST}:5173 for visitors.
+services:
+  mosquitto:
+    # A Wi-Fi shelf label (edge/esp32-lcd) on the booth network talks to the
+    # laptop's broker directly; the base file keeps it on loopback.
+    ports: !override
+      - "0.0.0.0:1883:1883"
+      - "127.0.0.1:9101:9001"
+  dashboard-api:
+    ports: !override
+      - "0.0.0.0:${API_PORT:-8000}:8000"
+    environment:
+      CORS_ORIGINS: http://localhost:5173,http://${LAN_HOST:?Set LAN_HOST in .env to this laptop's Wi-Fi address}:5173
+  dashboard-web:
+    ports: !override
+      - "0.0.0.0:5173:5173"
+    environment:
+      # 'auto': the console calls the API on whichever host the browser used,
+      # localhost on the booth laptop or the Wi-Fi address on a visitor's device,
+      # so the session cookie stays same-site. A fixed LAN address here broke
+      # sign-in on localhost (the cookie became cross-site and Chrome dropped it).
+      VITE_API_URL: auto
+      VITE_WS_URL: auto
+      VITE_API_PORT: ${API_PORT:-8000}
+  competitors:
+    ports: !override
+      - "0.0.0.0:8100:8100"
+    environment:
+      COMPETITORS_PUBLIC_URL: http://${LAN_HOST}:8100
