@@ -51,7 +51,7 @@ Run `make ps`. If `rp-api` shows **Restarting**, run `make logs`. A message sayi
 | `make env` | Creates `.env` from `.env.example` if it doesn't exist. `make up` does this for you. |
 | `make seed` | Regenerates `infra/postgres/03-seed.sql` from `tools/gen_seed.py`. Run `make fresh-demo` afterwards to apply it. |
 | `make validate` | Checks that `contracts/*.schema.json` are well-formed JSON |
-| `make smoke` | End-to-end check. **This does not work yet:** `tools/smoke.py` hasn't been written. |
+| `make smoke` | End-to-end check against the running software stack: publishes a recommendation, approves it and waits for a label to confirm it. It needs the `.venv` from [docs/RECREATE.md](docs/RECREATE.md) and a linked label (set `EMULATE_LABELS=*` in `.env` if you have no hardware). |
 
 ## Ports
 

@@ -1,6 +1,6 @@
 # Multi-Agent System for Dynamic Retail Pricing with Edge-IoT Integration
 
-SJSU CMPE 295A/295B master's project. Advisor: Prof. Vidyacharan Bhaskar.
+SJSU CMPE 295A/295B master's project. Advisor: Prof. Vidhyacharan Bhaskar.
 
 **ShelfIQ** is a store platform run by an agent and governed by its owner. A rule-based
 pricing agent **recommends** retail prices, each recommendation carrying an additive
@@ -16,6 +16,8 @@ is what makes the explanation load-bearing rather than decorative: the manager r
 *before* deciding, not after the price has already moved.
 
 **Team:** Het Bhalala · Rodrigo Chen · Parth Gala · Aruna Samhitha Mutyala
+
+**Rebuilding the project from scratch?** Start with [docs/RECREATE.md](docs/RECREATE.md): parts list, wiring, software setup and firmware.
 
 ## What the demo shows
 
@@ -43,7 +45,7 @@ The pipeline lives in `retail/`: simulator → seasonal forecast → rule-based 
 exact additive explanation → owner approval → durable MQTT delivery → confirmed display.
 Forecast experiments compare mean, seasonal, Prophet and LSTM on chronological held-out data
 (`make forecast`). Software tests use a separate PostgreSQL database and a real Mosquitto
-broker. Physical firmware and real-store validation remain separate work.
+broker. Real-store validation remains future work.
 
 ## Architecture
 
@@ -51,8 +53,8 @@ broker. Physical firmware and real-store validation remain separate work.
 L5  Manager Dashboard    React + FastAPI + Postgres        Rodrigo
 L4  AI Backend           rule-based pricing agent · exact explanations · forecaster   Parth, Aruna
 L3  Message Bus          Mosquitto (MQTT v5)               shared
-L2  Edge Gateway         MSP432 LaunchPad · ESP32          Het
-L1  Physical Display     16x2 LCD · Heltec E213 e-ink      Het
+L2  Edge Nodes           LoRa gateway + USB bridge · ESP32 Wi-Fi
+L1  Physical Display     Heltec E213 e-ink (LoRa) · 16x2 LCD (Wi-Fi)
 ```
 
 The layers never call each other's functions — they exchange JSON over MQTT. Those payload
@@ -145,14 +147,12 @@ infra/
   postgres/        numbered migrations and the seed
   observability/   Prometheus scrape config and the Grafana dashboard
 edge/
-  msp432/          firmware · 16x2 LCD driver                    Het
-  gateway/         MQTT ↔ serial link (design not settled)       Het
-                   note: the e-ink label is a Heltec Vision Master
-                   E213 on ESP32, a different part and toolchain
+  eink-e213/       e-ink label firmware (Heltec Vision Master E213, LoRa)
+  lora-gateway/    LoRa gateway firmware (Heltec WiFi LoRa 32, USB to the host)
+  esp32-lcd/       LCD label firmware (ESP32 DevKit, MicroPython, Wi-Fi)
+  common/          radio packet format shared by the label and the gateway
 tools/           dev.py runner, demo reset, fake publisher, validators, smoke and readiness checks, bench
-notebooks/       EDA, training runs, model comparison
-docs/            DEMO.md runbook, software and commerce guides, design spec, meeting notes, evidence
-design_handoff_shelfiq/  ★ the console's visual source of truth
+docs/            RECREATE.md, DEMO.md runbook, software and commerce guides, design spec, meeting notes, evidence
 ```
 
 The console includes review and explanation detail, catalogue, activity, labels and pairing, pricing rules, settings, users, locations, and software status. Approved prices and their durable delivery records commit together. A label becomes confirmed only after a matching render acknowledgement.
@@ -176,18 +176,14 @@ promotions and hotfixes.
 **Meeting notes** go in [`docs/meetings/`](docs/meetings/) — they're workbook material, so don't
 let them lapse.
 
-## Open decisions
+## Known limitations
 
-| Question | Owner | Why it blocks |
-|---|---|---|
-| **Sign off the approval gate** — the agent now proposes rather than prices | all four | Breaking change across `proposal`, `price` and `guardrail`. See [`contracts/README.md`](contracts/README.md#status). Firmware is unaffected. |
-| **Does approval gating weaken the "agentic" claim in Ch.2?** | all four + advisor | It strengthens the XAI contribution and matches the cited 54%→89% acceptance figure, but it is Chapter 2 surgery. Raise it before building. |
-| MSP432P401R or MSP430? "MSP32" is not a TI part number | Het | Determines the LCD node's toolchain |
-| **Two label families now, not one** — 16x2 LCD and a Heltec Vision Master E213 (ESP32) e-ink | Het | Two toolchains and two Wi-Fi stories. The ESP32 has on-die Wi-Fi; neither MSP part does. The console already models both (`shelf_labels.kind`). |
-| Review optional proposal fields | all four | Software branch adds schema support for confidence and rationale. |
-| Review correlated shelf acknowledgement | all four + Het | Software branch implements and tests the contract with an explicit emulator; physical firmware must implement it. |
-| How MQTT reaches the board — CC3120, ESP8266 modem, or Pi bridge | Het | Neither MSP part has on-die Wi-Fi; see [`edge/gateway/`](edge/gateway/) |
-| Hardware order placed? | Het | Lead time; simulation only carries so far |
+- Payments, the supplier, the competitor stores and the store observations are simulated. No real store or shopper data was used.
+- The LoRa link has no authentication, and the default MQTT broker is plaintext. A TLS 1.3 setup is in [docs/SOFTWARE.md](docs/SOFTWARE.md).
+- One LoRa gateway on one channel is supported.
+- Battery life of the e-ink label is an estimate. Its sleep current has not been measured.
+
+Each firmware guide lists its own known gaps: [e-ink label](edge/eink-e213/README.md#known-gaps), [LoRa gateway](edge/lora-gateway/README.md#known-gaps), [LCD label](edge/esp32-lcd/README.md#known-gaps).
 
 ## Docs
 
@@ -198,7 +194,7 @@ let them lapse.
 
 ## Local commerce demonstration
 
-The feature branch includes a test storefront, unified approvals, nightly model jobs, orders and negotiation, simulated supplier procurement, inventory and accounting ledgers, and signed order notifications. See [the commerce runbook](docs/COMMERCE.md) for startup, acceptance commands and [HTTPS/UCP deployment setup](docs/DEPLOYMENT.md). Main and the shared report remain unchanged.
+The project includes a test storefront, unified approvals, nightly model jobs, orders and negotiation, simulated supplier procurement, inventory and accounting ledgers, and signed order notifications. See [the commerce runbook](docs/COMMERCE.md) for startup, acceptance commands and [HTTPS/UCP deployment setup](docs/DEPLOYMENT.md).
 
 For a free temporary public storefront and a separate signed test-platform receiver, see [PUBLIC_DEMO.md](docs/PUBLIC_DEMO.md). Exact public-network and upstream SDK results, including limitations, are in [EXTERNAL_ACCEPTANCE.md](docs/EXTERNAL_ACCEPTANCE.md).
 

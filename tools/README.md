@@ -154,17 +154,3 @@ header. The seed only runs on an empty volume, so:
 make seed       # regenerate the SQL
 make fresh-demo # apply it
 ```
-
----
-
-## Not written yet
-
-`make smoke` points at `tools/smoke.py`, which **does not exist** — the target
-fails. The week-1 walking-skeleton check described in the root README still
-needs writing: publish a proposal, assert it reaches the gate, approve it, assert
-the price lands in `price_history` and on `retail/price/`.
-
-Everything it needs is in place (`fake_publisher.py` shows how to publish, and
-the API's behaviour is verifiable over REST), so it is a short script rather than
-a project. Worth doing before the next integration meeting, since "if it's red,
-that's the agenda" only works if there is something to run.

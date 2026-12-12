@@ -62,7 +62,7 @@ feature/pg/…  ─┘     │           │           │
 
 | Initials | Name | Area |
 |---|---|---|
-| `hb` | Het Bhalala | Edge gateway, MSP432, labels (L1–L2) |
+| `hb` | Het Bhalala | Edge gateway, ESP32, labels (L1–L2) |
 | `rc` | Rodrigo Chen | Dashboard API and web (L5) |
 | `pg` | Parth Gala | Pricing agent, simulator (L4) |
 | `am` | Aruna Samhitha Mutyala | Forecaster (L4) |
@@ -125,7 +125,7 @@ We follow [Conventional Commits](https://www.conventionalcommits.org/):
   `feat` and `hotfix` is written `fix`.
 - **`scope`:** the area you touched:
   - `api`, `web`, `agent`, `forecaster`, `simulator`;
-  - `gateway`, `msp432`, `eink`;
+  - `gateway`, `esp32-lcd`, `eink`;
   - `infra`, `contracts`, `tools`, `docs`.
 - **`summary`:** imperative mood, lower case, no full stop, at most 72 characters.
   Write "add …", not "added …" or "adds …".
